@@ -635,6 +635,12 @@ const generateTableBill = (req, res) => {
         `SELECT id FROM orders WHERE table_id IN (${ph}) AND status != 'billed'`
       ).all(...targetIds);
 
+      if (pendingOrders.length === 0) {
+        const err = new Error('No pending unbilled orders found for this table.');
+        err.statusCode = 409;
+        throw err;
+      }
+
       settleSummary = applyDiscountsAndSettleOrders({
         orderIds: pendingOrders.map(o => o.id),
         discountType,
@@ -664,7 +670,7 @@ const generateTableBill = (req, res) => {
 
     res.json({ success: true, sessionId, ...settleSummary });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 
@@ -738,7 +744,7 @@ const billSingleOrder = (req, res) => {
 
     res.json({ success: true, sessionId, ...settleSummary });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 
@@ -978,6 +984,9 @@ const cancelOrderItem = (req, res) => {
     if (!orderItem) return res.status(404).json({ success: false, message: 'Order item not found.' });
     if (orderItem.is_cancelled) return res.status(409).json({ success: false, message: 'Item is already cancelled.' });
 
+    let updatedTotal = 0;
+    let orderTableId = null;
+
     db.transaction(() => {
       db.prepare(`
         UPDATE order_items
@@ -1003,17 +1012,41 @@ const cancelOrderItem = (req, res) => {
         cancelledByName,
         cancelledByRole || ''
       );
+
+      // Recalculate order totals excluding cancelled items
+      const sumRow = db.prepare(`
+        SELECT COALESCE(SUM(price * quantity), 0) as total
+        FROM order_items
+        WHERE order_id = ? AND COALESCE(is_cancelled, 0) = 0
+      `).get(orderItem.order_id);
+      updatedTotal = parseFloat((sumRow?.total || 0).toFixed(2));
+      db.prepare(`
+        UPDATE orders
+        SET total_amount = ?, subtotal_amount = ?, updated_at = datetime('now')
+        WHERE id = ?
+      `).run(updatedTotal, updatedTotal, orderItem.order_id);
+
+      const ordRow = db.prepare('SELECT table_id FROM orders WHERE id = ?').get(orderItem.order_id);
+      orderTableId = ordRow ? ordRow.table_id : null;
     })();
 
     if (req.io) {
       req.io.of('/admin').emit('order:itemCancelled', {
         orderItemId: parseInt(id),
         orderId: orderItem.order_id,
-        reason
+        reason,
+        updatedTotal
       });
+      if (orderTableId) {
+        req.io.of('/customer').to(`table:${orderTableId}`).emit('table:orderUpdated', {
+          tableId: orderTableId,
+          orderId: orderItem.order_id,
+          updatedTotal
+        });
+      }
     }
 
-    res.json({ success: true });
+    res.json({ success: true, updatedTotal });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

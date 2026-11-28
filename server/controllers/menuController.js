@@ -68,6 +68,7 @@ const updateCategoryOrder = (req, res) => {
 
 const createMenuItem = (req, res) => {
   const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station = '' } = req.body;
+  const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const insert = db.prepare(`
     INSERT INTO menu_items (name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -75,7 +76,7 @@ const createMenuItem = (req, res) => {
   const info = insert.run(
     name, description, price, cost_price || 0, category, image_url,
     is_veg !== undefined ? is_veg : 1,
-    tags || '[]',
+    serializedTags,
     is_available !== undefined ? is_available : 1,
     station || ''
   );
@@ -87,12 +88,13 @@ const updateMenuItem = (req, res) => {
   const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station } = req.body;
   const existing = db.prepare('SELECT station FROM menu_items WHERE id = ?').get(id);
   const nextStation = station !== undefined ? station : (existing?.station || '');
+  const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const update = db.prepare(`
     UPDATE menu_items 
     SET name=?, description=?, price=?, cost_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, cost_price || 0, category, image_url, is_veg, tags, is_available, nextStation, id);
+  update.run(name, description, price, cost_price || 0, category, image_url, is_veg, serializedTags, is_available, nextStation, id);
   res.json({ success: true });
 };
 

@@ -20,8 +20,8 @@ const computeShiftLiveStats = (shift) => {
   for (const row of salesRows) {
     const pm = String(row.payment_method || 'Cash').toLowerCase();
     totalDiscounts += row.discounts || 0;
-    if (pm === 'online' || pm === 'upi') onlineSales += row.total || 0;
-    else if (pm === 'card') cardSales += row.total || 0;
+    if (pm.includes('online') || pm.includes('upi') || pm.includes('qr')) onlineSales += row.total || 0;
+    else if (pm.includes('card')) cardSales += row.total || 0;
     else cashSales += row.total || 0;
   }
 

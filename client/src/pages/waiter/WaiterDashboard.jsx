@@ -268,20 +268,16 @@ const WaiterDashboard = () => {
     }
   };
 
-  const handleSettleBill = async () => {
+  const handleRequestCounterBill = async () => {
     if (!billingTable) return;
     setBillingSubmitting(true);
     try {
-      await api.post(`/billing/${billingTable.id}/generate`, { payment_method: paymentMethod });
-      if (printBill) {
-        window.print();
-      }
+      await api.post(`/billing/${billingTable.id}/request`);
       setBillingTable(null);
       setBillDetails(null);
-      fetchTables();
-      fetchLiveKdsOrders();
+      alert(`Bill request sent to Cashier Counter for ${billingTable.table_number}.`);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to settle bill.');
+      alert(err.response?.data?.message || 'Failed to send bill request.');
     } finally {
       setBillingSubmitting(false);
     }
@@ -861,35 +857,22 @@ const WaiterDashboard = () => {
                     </span>
                   </div>
 
-                  <div>
-                    <label className="text-xs text-gray-400 uppercase tracking-wider font-bold block mb-1.5">
-                      Payment Method
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {['Cash', 'UPI / QR', 'Card'].map(m => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setPaymentMethod(m)}
-                          className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                            paymentMethod === m
-                              ? 'bg-amber-500 text-black border-amber-500'
-                              : 'bg-white/5 text-gray-400 border-white/10 hover:border-white/20'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="space-y-2.5">
+                    <button
+                      onClick={handleRequestCounterBill}
+                      disabled={billingSubmitting}
+                      className="w-full py-3 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-sm uppercase tracking-wider rounded-xl shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_30px_rgba(245,158,11,0.35)] transition-all disabled:opacity-50 cursor-pointer"
+                    >
+                      {billingSubmitting ? 'Sending Request...' : 'Notify Cashier to Print & Settle'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setBillingTable(null); setShowPinSwitch(true); }}
+                      className="w-full py-2.5 bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer"
+                    >
+                      Cashier / Admin? Switch via 4-Digit PIN
+                    </button>
                   </div>
-
-                  <button
-                    onClick={handleSettleBill}
-                    disabled={billingSubmitting}
-                    className="w-full py-3 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-sm uppercase tracking-wider rounded-xl shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_30px_rgba(245,158,11,0.35)] transition-all disabled:opacity-50 cursor-pointer"
-                  >
-                    {billingSubmitting ? 'Settling...' : 'Settle & Free Table'}
-                  </button>
                 </div>
               ) : (
                 <div className="py-8 text-center text-gray-500 text-sm">
