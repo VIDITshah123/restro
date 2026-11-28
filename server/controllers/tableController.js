@@ -282,6 +282,13 @@ const mergeTables = (req, res) => {
     const t2 = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(tableId2);
     if (!t1 || !t2) return res.status(404).json({ success: false, message: 'One or both tables not found.' });
 
+    if ((t1.group_id || null) !== (t2.group_id || null)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Tables from different groups cannot be merged. Please select tables from the same group.'
+      });
+    }
+
     const primaryGroup = resolveMergedGroup(t1.id);
     const secondaryGroup = resolveMergedGroup(t2.id);
 

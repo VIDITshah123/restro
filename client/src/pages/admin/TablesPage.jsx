@@ -287,6 +287,12 @@ const TablesPage = () => {
     setMergeError('');
     if (!mergeTable1 || !mergeTable2) { setMergeError('Please select both tables.'); return; }
     if (mergeTable1 === mergeTable2) { setMergeError('Cannot merge a table with itself.'); return; }
+    const t1 = tables.find(t => String(t.id) === String(mergeTable1));
+    const t2 = tables.find(t => String(t.id) === String(mergeTable2));
+    if (t1 && t2 && (t1.group_id || null) !== (t2.group_id || null)) {
+      setMergeError('Tables from different groups cannot be merged.');
+      return;
+    }
     try {
       await api.post('/tables/merge', { tableId1: parseInt(mergeTable1), tableId2: parseInt(mergeTable2) });
       setShowMergeModal(false);
@@ -863,18 +869,30 @@ const TablesPage = () => {
               className="bg-[#0f0f0f] border border-blue-500/20 rounded-2xl p-6 w-full max-w-sm shadow-2xl"
               onClick={e => e.stopPropagation()}>
               <h2 className="text-lg font-black text-white mb-2">Merge Tables</h2>
-              <p className="text-xs text-gray-500 mb-5">Only tables without active orders can be merged.</p>
+              <p className="text-xs text-gray-500 mb-5">Only tables from the same group without active orders can be merged.</p>
               <div className="space-y-3">
                 <div>
                   <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">Primary Table (merge INTO)</label>
-                  <select value={mergeTable1} onChange={e => setMergeTable1(e.target.value)}
+                  <select
+                    value={mergeTable1}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      setMergeTable1(nextId);
+                      setMergeError('');
+                      const p1 = tables.find(t => String(t.id) === String(nextId));
+                      const p2 = tables.find(t => String(t.id) === String(mergeTable2));
+                      if (p1 && p2 && (p1.group_id || null) !== (p2.group_id || null)) {
+                        setMergeTable2('');
+                      }
+                    }}
                     className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-blue-500/50">
                     <option value="">Select table...</option>
                     {tables.filter(t => mergableStatuses.includes(t.status || 'free') && !t.merged_with_id).map(t => {
                       const children = tables.filter(c => c.merged_with_id === t.id);
+                      const groupPrefix = t.group_name ? `[${t.group_name}] ` : '[No Group] ';
                       const suffix = children.length > 0 ? ` — Primary for ${children.map(c => c.table_number).join(', ')}` : '';
                       return (
-                        <option key={t.id} value={t.id}>{t.table_number} ({t.status || 'free'}){suffix}</option>
+                        <option key={t.id} value={t.id}>{groupPrefix}{t.table_number} ({t.status || 'free'}){suffix}</option>
                       );
                     })}
                   </select>
@@ -884,9 +902,22 @@ const TablesPage = () => {
                   <select value={mergeTable2} onChange={e => setMergeTable2(e.target.value)}
                     className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-blue-500/50">
                     <option value="">Select table...</option>
-                    {tables.filter(t => mergableStatuses.includes(t.status || 'free') && !t.merged_with_id && String(t.id) !== String(mergeTable1)).map(t => (
-                      <option key={t.id} value={t.id}>{t.table_number} ({t.status || 'free'})</option>
-                    ))}
+                    {(() => {
+                      const selectedPrimary = tables.find(t => String(t.id) === String(mergeTable1));
+                      return tables
+                        .filter(t => {
+                          if (!mergableStatuses.includes(t.status || 'free') || t.merged_with_id) return false;
+                          if (String(t.id) === String(mergeTable1)) return false;
+                          if (selectedPrimary && (t.group_id || null) !== (selectedPrimary.group_id || null)) return false;
+                          return true;
+                        })
+                        .map(t => {
+                          const groupPrefix = t.group_name ? `[${t.group_name}] ` : '[No Group] ';
+                          return (
+                            <option key={t.id} value={t.id}>{groupPrefix}{t.table_number} ({t.status || 'free'})</option>
+                          );
+                        });
+                    })()}
                   </select>
                 </div>
                 {mergeError && (
