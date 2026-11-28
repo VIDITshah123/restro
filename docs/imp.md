@@ -13,7 +13,6 @@ http://localhost:5173/admin/login
 
 http://localhost:5173/admin/dashboard
 http://localhost:5173/admin/orders
-http://localhost:5173/admin/billing
 http://localhost:5173/admin/menu
 http://localhost:5173/admin/tables
 http://localhost:5173/admin/waiters

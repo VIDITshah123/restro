@@ -3,10 +3,11 @@ import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Download, Trash2, ShoppingBag, Plus, Grid3x3, Users, Layers,
-  GitMerge, X, AlertCircle, Check, Utensils
+  GitMerge, X, AlertCircle, Check, Utensils, Receipt, Bell, Bike
 } from 'lucide-react';
 import AppDialog, { useDialog } from '../../components/AppDialog';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
+import TableBillingModal from '../../components/admin/TableBillingModal';
 import { io } from 'socket.io-client';
 
 const STATUS_CONFIG = {
@@ -38,6 +39,35 @@ const TablesPage = () => {
   const { showAlert, showConfirm, dialogState, closeDialog } = useDialog();
   const socketRef = useRef(null);
 
+  // Merged Billing State
+  const [pendingTablesMap, setPendingTablesMap] = useState({});
+  const [directOrders, setDirectOrders] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [isBillingModalOpen, setIsBillingModalOpen] = useState(false);
+  const [selectedBillingTarget, setSelectedBillingTarget] = useState(null);
+  const [billingDetail, setBillingDetail] = useState(null);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [activeReports, setActiveReports] = useState([]);
+  const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [printBill, setPrintBill] = useState(false);
+
+  const loadBillRequests = () => {
+    try { return new Set(JSON.parse(localStorage.getItem('billRequestedTables') || '[]')); }
+    catch { return new Set(); }
+  };
+  const [billRequestedTables, setBillRequestedTables] = useState(loadBillRequests);
+
+  const persistBillRequests = (tableSet) => {
+    localStorage.setItem('billRequestedTables', JSON.stringify([...tableSet]));
+    window.dispatchEvent(new Event('billRequestsUpdated'));
+  };
+
+  const addNotification = (message) => {
+    const id = Date.now();
+    setNotifications(prev => [...prev, { id, message }]);
+    setTimeout(() => setNotifications(prev => prev.filter(n => n.id !== id)), 4500);
+  };
+
   const fetchTables = useCallback(async () => {
     try {
       const res = await api.get('/tables');
@@ -56,13 +86,41 @@ const TablesPage = () => {
     }
   }, []);
 
+  const fetchPendingBilling = useCallback(async () => {
+    try {
+      const res = await api.get('/billing/pending');
+      const data = res.data.data || { tables: [], directOrders: [] };
+      const pMap = {};
+      (data.tables || []).forEach(t => {
+        pMap[t.id] = t;
+      });
+      setPendingTablesMap(pMap);
+      setDirectOrders(data.directOrders || []);
+
+      setBillRequestedTables(prev => {
+        const occupiedIds = new Set((data.tables || []).map(t => t.id));
+        const occupiedNames = new Set((data.tables || []).map(t => t.table_number));
+        const next = new Set([...prev].filter(id => occupiedIds.has(id) || occupiedNames.has(id)));
+        if (next.size !== prev.size) persistBillRequests(next);
+        return next;
+      });
+    } catch (err) {
+      console.error('Error fetching pending billing data:', err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchTables();
     fetchGroups();
-  }, [fetchTables, fetchGroups]);
+    fetchPendingBilling();
+  }, [fetchTables, fetchGroups, fetchPendingBilling]);
 
-  // Real-time socket
+  // Real-time socket & fallback polling
   useEffect(() => {
+    const syncBillRequests = () => setBillRequestedTables(loadBillRequests());
+    window.addEventListener('storage', syncBillRequests);
+    window.addEventListener('billRequestsUpdated', syncBillRequests);
+
     const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
     const socket = io(`${SOCKET_URL}/admin`);
     socketRef.current = socket;
@@ -73,6 +131,7 @@ const TablesPage = () => {
           ? { ...t, status: status || t.status, is_occupied: status === 'free' ? 0 : 1 }
           : t
       ));
+      fetchPendingBilling();
     });
 
     socket.on('table:merged', ({ tableId1, tableId2 }) => {
@@ -89,8 +148,50 @@ const TablesPage = () => {
       ));
     });
 
-    return () => socket.disconnect();
-  }, []);
+    socket.on('notification:bill_request', (data) => {
+      setBillRequestedTables(prev => {
+        const next = new Set(prev);
+        next.add(data.tableId || data.tableNumber);
+        persistBillRequests(next);
+        return next;
+      });
+      addNotification(`Table ${data.tableNumber || data.tableId} requested bill!`);
+    });
+
+    socket.on('kot:new', () => {
+      fetchTables();
+      fetchPendingBilling();
+    });
+
+    socket.on('order:billed', () => {
+      fetchTables();
+      fetchPendingBilling();
+    });
+
+    const interval = setInterval(fetchPendingBilling, 15000);
+
+    const handlePageHide = () => {
+      if (socketRef.current) socketRef.current.disconnect();
+    };
+    const handlePageShow = (e) => {
+      if (e.persisted && socketRef.current) {
+        socketRef.current.connect();
+        fetchTables();
+        fetchPendingBilling();
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('storage', syncBillRequests);
+      window.removeEventListener('billRequestsUpdated', syncBillRequests);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+      socket.disconnect();
+    };
+  }, [fetchTables, fetchPendingBilling]);
 
   // Filtered tables
   const filteredTables = tables.filter(t => {
@@ -209,6 +310,96 @@ const TablesPage = () => {
     setIsPlaceOrderOpen(true);
   };
 
+  // Open billing modal for table
+  const openTableBilling = async (table) => {
+    setSelectedBillingTarget({ type: 'table', id: table.id, data: table });
+    setBillingDetail(null);
+    setActiveReports([]);
+    setIsBillingModalOpen(true);
+    setBillingLoading(true);
+    try {
+      const [res, reportsRes] = await Promise.all([
+        api.get(`/billing/${table.id}`),
+        api.get(`/reports/table/${table.id}`)
+      ]);
+      setBillingDetail({
+        ...res.data.data,
+        tableLabel: table.table_number,
+        orderType: 'dine_in',
+        tableStatus: table.status,
+      });
+      setActiveReports(reportsRes.data.data || []);
+    } catch (err) {
+      console.error('Error loading table billing details:', err);
+      await showAlert('Failed to load billing details.', { title: 'Error', danger: true });
+      setIsBillingModalOpen(false);
+    } finally {
+      setBillingLoading(false);
+    }
+  };
+
+  // Open billing modal for takeaway / delivery direct order
+  const openDirectOrderBilling = (order) => {
+    setSelectedBillingTarget({ type: 'order', id: order.id, data: order });
+    setActiveReports([]);
+    setBillingLoading(false);
+    setBillingDetail({
+      orders: [order],
+      grandTotal: order.total_amount,
+      tableLabel: order.table_number,
+      orderType: order.order_type,
+      onlinePlatform: order.online_platform,
+      customerName: order.customer_name,
+      customerPhone: order.customer_phone,
+      customerAddress: order.customer_address
+    });
+    setIsBillingModalOpen(true);
+  };
+
+  const closeBillingModal = () => {
+    setIsBillingModalOpen(false);
+    setSelectedBillingTarget(null);
+    setBillingDetail(null);
+    setActiveReports([]);
+  };
+
+  const handleGenerateBill = async () => {
+    if (!selectedBillingTarget) return;
+
+    const label = billingDetail?.tableLabel || 'this order';
+    const confirmed = await showConfirm(
+      `Generate bill for ${label} via ${paymentMethod}?`,
+      { title: 'Generate Bill', confirmLabel: 'Generate Bill' }
+    );
+    if (!confirmed) return;
+
+    try {
+      if (selectedBillingTarget.type === 'table') {
+        await api.post(`/billing/${selectedBillingTarget.id}/generate`, { payment_method: paymentMethod, printBill });
+        setBillRequestedTables(prev => {
+          const next = new Set(prev);
+          next.delete(selectedBillingTarget.id);
+          next.delete(selectedBillingTarget.data?.table_number);
+          persistBillRequests(next);
+          return next;
+        });
+      } else {
+        await api.post(`/orders/${selectedBillingTarget.id}/bill-single`, { payment_method: paymentMethod, printBill });
+      }
+
+      if (printBill) {
+        window.print();
+      }
+
+      closeBillingModal();
+      fetchTables();
+      fetchPendingBilling();
+      await showAlert(`Bill generated successfully for ${label}!`, { title: 'Success ✓' });
+    } catch {
+      await showAlert('Failed to generate bill. Please try again.', { title: 'Error', danger: true });
+    }
+  };
+
   // Download QR
   const downloadQR = async (table) => {
     try {
@@ -243,9 +434,9 @@ const TablesPage = () => {
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-wrap justify-between items-start mb-6 gap-4">
         <div>
           <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
-            Tables
+            Tables & Billing
           </h1>
-          <p className="text-gray-500 text-sm mt-1 flex gap-3">
+          <p className="text-gray-500 text-sm mt-1 flex flex-wrap gap-3">
             <span className="text-green-400 font-bold">{counts.free} free</span>
             <span className="text-gray-600">·</span>
             <span className="text-amber-400 font-bold">{counts.occupied} guests seated</span>
@@ -253,6 +444,12 @@ const TablesPage = () => {
             <span className="text-red-400 font-bold">{counts.hold} active orders</span>
             <span className="text-gray-600">·</span>
             <span className="text-gray-500">{counts.total} total</span>
+            {directOrders.length > 0 && (
+              <>
+                <span className="text-gray-600">·</span>
+                <span className="text-purple-400 font-bold">{directOrders.length} takeaway/delivery pending</span>
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -337,6 +534,63 @@ const TablesPage = () => {
         )}
       </div>
 
+      {/* Pending Takeaway & Delivery Bills */}
+      {directOrders.length > 0 && (
+        <div className="mb-6 bg-[#0f0f0f] border border-purple-500/20 rounded-2xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Receipt size={16} className="text-amber-500" />
+              <h2 className="text-xs font-black uppercase tracking-widest text-gray-200">
+                Pending Takeaway & Delivery Bills
+              </h2>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">
+                {directOrders.length} Pending
+              </span>
+            </div>
+            <span className="text-[11px] text-gray-500 hidden sm:inline">Click any order card to inspect & generate bill</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {directOrders.map(order => {
+              const isTakeaway = order.order_type === 'takeaway';
+              return (
+                <button
+                  key={`direct-${order.id}`}
+                  onClick={() => openDirectOrderBilling(order)}
+                  className="text-left bg-[#141414] hover:bg-[#1a1a1a] border border-white/10 hover:border-amber-500/40 rounded-xl p-3.5 transition-all cursor-pointer group"
+                >
+                  <div className="flex justify-between items-center mb-1.5">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-gray-200 group-hover:text-amber-300 transition-colors">
+                      {isTakeaway ? (
+                        <ShoppingBag size={14} className="text-purple-400" />
+                      ) : (
+                        <Bike size={14} className="text-orange-400" />
+                      )}
+                      {order.table_number}
+                    </span>
+                    <span className="text-sm font-black text-amber-500">₹{order.total_amount}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-gray-400">
+                    <span>Order #{order.order_number || order.id}</span>
+                    {order.online_platform && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                        {order.online_platform}
+                      </span>
+                    )}
+                  </div>
+                  {order.customer_name && (
+                    <p className="text-[11px] text-gray-500 truncate mt-1">👤 {order.customer_name}</p>
+                  )}
+                  <div className="mt-2 pt-2 border-t border-white/5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-400/80 group-hover:text-amber-400">
+                    <span>Generate Bill</span>
+                    <Receipt size={12} />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Tables Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
         {filteredTables.map((table, idx) => {
@@ -344,11 +598,18 @@ const TablesPage = () => {
           const sc = STATUS_CONFIG[st] || STATUS_CONFIG.free;
           const mergedWithTable = table.merged_with_id ? tables.find(t => t.id === table.merged_with_id) : null;
           const isMergedInto = tables.some(t => t.merged_with_id === table.id);
+          const pendingInfo = pendingTablesMap[table.id];
+          const isBillRequested = billRequestedTables.has(table.id) || billRequestedTables.has(table.table_number);
+          const hasBillableOrders = Boolean(pendingInfo) || st === 'hold';
 
           return (
             <motion.div key={table.id}
               initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.03 }}
-              className={`bg-[#0f0f0f] rounded-2xl border p-4 flex flex-col transition-all ${sc.border} ${sc.bg}/5`}>
+              className={`bg-[#0f0f0f] rounded-2xl border p-4 flex flex-col transition-all ${
+                isBillRequested
+                  ? 'border-red-500/60 shadow-[0_0_20px_rgba(239,68,68,0.15)]'
+                  : `${sc.border} ${sc.bg}/5`
+              }`}>
 
               {/* Top: Status icon + badges */}
               <div className="flex justify-between items-start mb-3">
@@ -356,6 +617,11 @@ const TablesPage = () => {
                   <Grid3x3 size={18} className={sc.text} strokeWidth={1.5} />
                 </div>
                 <div className="flex flex-col items-end gap-1">
+                  {isBillRequested && (
+                    <span className="px-2 py-0.5 bg-red-500 text-white text-[10px] font-black rounded-full uppercase tracking-wider animate-pulse">
+                      Bill Requested!
+                    </span>
+                  )}
                   {table.group_name && (
                     <span className="px-2 py-0.5 bg-purple-500/10 border border-purple-500/20 text-purple-400 text-[10px] font-bold rounded-full uppercase tracking-wider">
                       {table.group_name}
@@ -369,14 +635,28 @@ const TablesPage = () => {
                 </div>
               </div>
 
-              {/* Table name */}
-              <h3 className="text-base font-bold text-gray-100 mb-1">{table.table_number}</h3>
+              {/* Table name & live bill badge */}
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <h3 className="text-base font-bold text-gray-100">{table.table_number}</h3>
+                {pendingInfo && (
+                  <span className="text-xs font-black text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-lg">
+                    ₹{pendingInfo.total_amount || 0}
+                  </span>
+                )}
+              </div>
 
               {/* Status pill */}
-              <span className={`mb-3 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider w-fit flex items-center gap-1.5 ${sc.bg} ${sc.text} border ${sc.border}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${sc.dot} ${st === 'hold' ? 'animate-pulse' : ''}`} />
-                {sc.label}
-              </span>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider w-fit flex items-center gap-1.5 ${sc.bg} ${sc.text} border ${sc.border}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${sc.dot} ${st === 'hold' ? 'animate-pulse' : ''}`} />
+                  {sc.label}
+                </span>
+                {pendingInfo && (
+                  <span className="text-[10px] text-gray-500 font-medium">
+                    {pendingInfo.order_count} order(s)
+                  </span>
+                )}
+              </div>
 
               {/* Merged badge */}
               {mergedWithTable && (
@@ -415,23 +695,33 @@ const TablesPage = () => {
                   <Utensils size={12} /> Place Order
                 </button>
 
+                {/* Billing CTA when table has active/pending orders */}
+                {hasBillableOrders && (
+                  <button
+                    onClick={() => openTableBilling(table)}
+                    className={`w-full font-black text-xs py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 uppercase tracking-wider cursor-pointer ${
+                      isBillRequested
+                        ? 'bg-red-500 hover:bg-red-600 text-white shadow-[0_0_15px_rgba(239,68,68,0.3)] animate-pulse'
+                        : 'bg-gradient-to-r from-amber-600 to-amber-500 text-black shadow-[0_0_12px_rgba(245,158,11,0.2)] hover:shadow-[0_0_18px_rgba(245,158,11,0.35)]'
+                    }`}
+                  >
+                    <Receipt size={13} />
+                    {pendingInfo ? `View & Bill (₹${pendingInfo.total_amount || 0})` : 'View & Bill'}
+                  </button>
+                )}
+
                 {/* Status control */}
-                {st === 'free' && (
+                {st === 'free' && !pendingInfo && (
                   <button onClick={() => updateStatus(table, 'occupied')}
                     className="w-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold text-xs py-2 rounded-xl hover:bg-amber-500/20 transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
                     <Users size={12} /> Mark Guests Seated
                   </button>
                 )}
-                {st === 'occupied' && (
+                {st === 'occupied' && !pendingInfo && (
                   <button onClick={() => updateStatus(table, 'free')}
                     className="w-full bg-green-500/10 text-green-400 border border-green-500/20 font-bold text-xs py-2 rounded-xl hover:bg-green-500/20 transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
                     <Check size={12} /> Mark Free
                   </button>
-                )}
-                {st === 'hold' && (
-                  <div className="text-center text-xs text-red-400/70 py-1 font-medium">
-                    Active order — bill to free
-                  </div>
                 )}
 
                 {/* Unmerge */}
@@ -598,13 +888,59 @@ const TablesPage = () => {
         )}
       </AnimatePresence>
 
+      {/* Bill Request Toast Notifications */}
+      <div className="fixed top-4 right-4 z-[9999] space-y-2 max-w-sm w-full pointer-events-none">
+        <AnimatePresence>
+          {notifications.map(note => (
+            <motion.div
+              key={note.id}
+              initial={{ opacity: 0, x: 100, scale: 0.9 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 100, scale: 0.9 }}
+              transition={{ duration: 0.3 }}
+              className="bg-[#0f0f0f] border border-amber-500/30 shadow-[0_0_20px_rgba(251,191,36,0.1)] rounded-2xl p-4 pointer-events-auto flex items-start gap-3"
+            >
+              <div className="bg-amber-500/10 border border-amber-500/20 p-2 rounded-xl shrink-0">
+                <Bell size={18} className="text-amber-500" />
+              </div>
+              <div className="flex-1">
+                <p className="font-bold text-sm text-gray-200 uppercase tracking-wider">Bill Request</p>
+                <p className="text-gray-400 text-sm mt-0.5">{note.message}</p>
+              </div>
+              <button
+                onClick={() => setNotifications(prev => prev.filter(n => n.id !== note.id))}
+                className="text-gray-600 hover:text-gray-300 p-1 transition-colors cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
       <AppDialog dialogState={dialogState} closeDialog={closeDialog} />
       <PlaceOrderModal
         isOpen={isPlaceOrderOpen}
         onClose={() => { setIsPlaceOrderOpen(false); setSelectedTableForOrder(null); }}
-        onOrderPlaced={() => fetchTables()}
+        onOrderPlaced={() => {
+          fetchTables();
+          fetchPendingBilling();
+        }}
         defaultOrderType={selectedTableForOrder ? 'dine_in' : 'takeaway'}
         preselectedTableId={selectedTableForOrder?.id}
+      />
+      <TableBillingModal
+        isOpen={isBillingModalOpen}
+        onClose={closeBillingModal}
+        selectedTarget={selectedBillingTarget}
+        billing={billingDetail}
+        loading={billingLoading}
+        activeReports={activeReports}
+        paymentMethod={paymentMethod}
+        setPaymentMethod={setPaymentMethod}
+        printBill={printBill}
+        setPrintBill={setPrintBill}
+        onGenerateBill={handleGenerateBill}
       />
     </div>
   );

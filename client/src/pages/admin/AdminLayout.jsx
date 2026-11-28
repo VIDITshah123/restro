@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Receipt, Users, Bell, Flag, XCircle, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 
@@ -194,7 +194,6 @@ const AdminLayout = () => {
   const navItems = [
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Orders', path: '/admin/orders', icon: ListOrdered },
-    { name: 'Billing', path: '/admin/billing', icon: Receipt },
     { name: 'Menu', path: '/admin/menu', icon: MenuSquare },
     { name: 'Tables', path: '/admin/tables', icon: Grid },
     { name: 'Staff Roster', path: '/admin/staff-roster', icon: CalendarDays },
@@ -241,7 +240,7 @@ const AdminLayout = () => {
                   <Icon size={18} strokeWidth={isActive ? 2 : 1.5} className={isActive ? 'text-amber-500' : 'text-gray-600 group-hover:text-gray-400'} />
                   {item.name}
                 </div>
-                 {item.name === 'Billing' && hasBillRequests && (
+                 {item.name === 'Tables' && hasBillRequests && (
                   <span className="flex h-2.5 w-2.5 relative">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>

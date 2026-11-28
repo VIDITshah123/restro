@@ -20,7 +20,6 @@ import KOTHistory from './pages/kitchen/KOTHistory';
 import WaiterDashboard from './pages/waiter/WaiterDashboard';
 import WaiterLogin from './pages/waiter/WaiterLogin';
 
-import BillingPage from './pages/admin/BillingPage';
 import WaitersPage from './pages/admin/WaitersPage';
 import StaffRosterPage from './pages/admin/StaffRosterPage';
 import ReportsPage from './pages/admin/ReportsPage';
@@ -52,7 +51,7 @@ function App() {
           }>
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="orders" element={<OrdersPage />} />
-            <Route path="billing" element={<BillingPage />} />
+            <Route path="billing" element={<Navigate to="/admin/tables" replace />} />
             <Route path="menu" element={<MenuManagementPage />} />
             <Route path="tables" element={<TablesPage />} />
             <Route path="staff-roster" element={<StaffRosterPage />} />
