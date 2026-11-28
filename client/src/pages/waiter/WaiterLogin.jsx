@@ -1,63 +1,63 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Eye, EyeOff, Loader2, UtensilsCrossed, Mail, KeyRound, ArrowRight } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Eye, EyeOff, Loader2, UtensilsCrossed, KeyRound } from 'lucide-react';
 import api from '../../api';
 import { useAuthStore } from '../../store';
-
-const GoogleIcon = () => (
-  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
-    <path
-      fill="#4285F4"
-      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-    />
-  </svg>
-);
+import PinSwitchModal from '../../components/common/PinSwitchModal';
 
 const WaiterLogin = () => {
   const navigate = useNavigate();
   const { login } = useAuthStore();
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [showIdPassLogin, setShowIdPassLogin] = useState(false);
   const [form, setForm] = useState({ userid: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showPinLogin, setShowPinLogin] = useState(false);
+  const googleBtnRef = useRef(null);
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
-  // Task 8: Google Auth Login
-  const handleGoogleLogin = async (e) => {
-    if (e) e.preventDefault();
-    if (!googleEmail.trim()) {
-      setError('Please enter your Google account email registered by Admin.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const res = await api.post('/auth/waiter-google', { email: googleEmail.trim() });
-      const { token, role, name, email, permissions, waiterId } = res.data.data;
-      login(token, role, name || email, permissions, waiterId);
-      navigate('/waiter');
-    } catch (err) {
-      setError(err.response?.data?.message || 'Access denied. Please check your registered Google email.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (!googleClientId || !googleBtnRef.current) return;
+    const renderGoogle = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async (response) => {
+          setError('');
+          setLoading(true);
+          try {
+            const res = await api.post('/auth/waiter-google', { credential: response.credential });
+            const { token, role, name, email, permissions, waiterId } = res.data.data;
+            login(token, role, name || email, permissions, waiterId);
+            navigate('/waiter');
+          } catch (err) {
+            setError(err.response?.data?.message || 'Google Sign-In failed. Contact Admin.');
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 318,
+      });
+    };
 
-  // Fallback ID/Pass login
+    if (window.google?.accounts?.id) {
+      renderGoogle();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = renderGoogle;
+      document.body.appendChild(script);
+    }
+  }, [googleClientId, login, navigate]);
+
+  // User ID / Password login
   const handleIdPassSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -102,131 +102,85 @@ const WaiterLogin = () => {
           </div>
 
           <div className="px-8 py-7 space-y-5">
-            {/* Task 8: Google Sign In Section */}
-            {!showIdPassLogin ? (
-              <form onSubmit={handleGoogleLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">
-                    Registered Google Email
-                  </label>
-                  <div className="relative">
-                    <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" />
-                    <input
-                      type="email"
-                      required
-                      value={googleEmail}
-                      onChange={e => setGoogleEmail(e.target.value)}
-                      placeholder="waiter@gmail.com"
-                      className="w-full pl-11 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
-                    />
-                  </div>
-                  <p className="text-[11px] text-gray-500 mt-1.5">
-                    Your email must be registered by Admin in Waiters management.
-                  </p>
-                </div>
+            <button
+              type="button"
+              onClick={() => setShowPinLogin(true)}
+              className="w-full flex items-center justify-center gap-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer"
+            >
+              <KeyRound size={15} />
+              Quick Login with 4-Digit PIN
+            </button>
 
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
-                    className="flex items-start gap-2 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-4 py-3"
-                  >
-                    <span className="mt-0.5 shrink-0">⚠</span>
-                    <span>{error}</span>
-                  </motion.div>
-                )}
-
-                <motion.button
-                  type="submit"
-                  disabled={loading}
-                  whileTap={{ scale: 0.98 }}
-                  className="w-full flex items-center justify-center gap-3 bg-white text-gray-900 hover:bg-gray-100 font-bold py-3.5 px-4 rounded-xl text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
-                >
-                  {loading ? (
-                    <><Loader2 size={16} className="animate-spin text-gray-900" /> Verifying Google Account...</>
-                  ) : (
-                    <>
-                      <GoogleIcon />
-                      <span>Sign In with Google</span>
-                    </>
-                  )}
-                </motion.button>
-
-                <div className="pt-2 text-center">
-                  <button
-                    type="button"
-                    onClick={() => { setShowIdPassLogin(true); setError(''); }}
-                    className="text-xs text-gray-500 hover:text-amber-400 transition-colors cursor-pointer"
-                  >
-                    Use User ID & Password instead
-                  </button>
-                </div>
-              </form>
+            {googleClientId ? (
+              <div className="flex flex-col items-center">
+                <div ref={googleBtnRef} className="min-h-[42px] flex items-center justify-center" />
+              </div>
             ) : (
-              /* Fallback ID/Pass Form */
-              <form onSubmit={handleIdPassSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">User ID</label>
+              <p className="text-[11px] text-center text-gray-500">
+                Google Sign-In requires <code className="text-amber-400">VITE_GOOGLE_CLIENT_ID</code>.
+              </p>
+            )}
+
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-white/10 w-full" />
+              <span className="bg-[#0f0f0f] px-3 text-[10px] uppercase tracking-widest text-gray-600 font-semibold shrink-0">
+                Or User ID & Password
+              </span>
+            </div>
+
+            <form onSubmit={handleIdPassSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">User ID</label>
+                <input
+                  type="text"
+                  value={form.userid}
+                  onChange={e => setForm({ ...form, userid: e.target.value })}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
+                  placeholder="e.g. waiter01"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">Password</label>
+                <div className="relative">
                   <input
-                    type="text"
-                    value={form.userid}
-                    onChange={e => setForm({ ...form, userid: e.target.value })}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
-                    placeholder="e.g. waiter01"
+                    type={showPassword ? 'text' : 'password'}
+                    value={form.password}
+                    onChange={e => setForm({ ...form, password: e.target.value })}
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 pr-11 text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
+                    placeholder="••••••••"
                     required
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">Password</label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={form.password}
-                      onChange={e => setForm({ ...form, password: e.target.value })}
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 pr-11 text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
-                      placeholder="••••••••"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(v => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors"
-                    >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
-                    className="flex items-start gap-2 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-4 py-3"
-                  >
-                    <span className="mt-0.5 shrink-0">⚠</span>
-                    <span>{error}</span>
-                  </motion.div>
-                )}
-
-                <motion.button
-                  type="submit"
-                  disabled={loading}
-                  whileTap={{ scale: 0.98 }}
-                  className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black py-3 rounded-xl uppercase tracking-wider text-xs shadow-[0_0_15px_rgba(245,158,11,0.25)] transition-all disabled:opacity-60 cursor-pointer"
-                >
-                  {loading ? <><Loader2 size={16} className="animate-spin" /> Signing In...</> : 'Sign In with ID'}
-                </motion.button>
-
-                <div className="pt-2 text-center">
                   <button
                     type="button"
-                    onClick={() => { setShowIdPassLogin(false); setError(''); }}
-                    className="text-xs text-amber-500/80 hover:text-amber-400 transition-colors cursor-pointer"
+                    onClick={() => setShowPassword(v => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors cursor-pointer"
                   >
-                    ← Back to Google Sign In
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-              </form>
-            )}
+              </div>
+
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
+                  className="flex items-start gap-2 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-4 py-3"
+                >
+                  <span className="mt-0.5 shrink-0">⚠</span>
+                  <span>{error}</span>
+                </motion.div>
+              )}
+
+              <motion.button
+                type="submit"
+                disabled={loading}
+                whileTap={{ scale: 0.98 }}
+                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black py-3 rounded-xl uppercase tracking-wider text-xs shadow-[0_0_15px_rgba(245,158,11,0.25)] transition-all disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? <><Loader2 size={16} className="animate-spin" /> Signing In...</> : 'Sign In with ID'}
+              </motion.button>
+            </form>
           </div>
         </div>
 
@@ -234,6 +188,7 @@ const WaiterLogin = () => {
           Waiter Staff Access · Yummy Bites
         </p>
       </motion.div>
+      <PinSwitchModal isOpen={showPinLogin} onClose={() => setShowPinLogin(false)} />
     </div>
   );
 };

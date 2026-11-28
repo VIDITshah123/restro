@@ -1,0 +1,202 @@
+const db = require('../db');
+
+const getSettings = (req, res) => {
+  try {
+    const rows = db.prepare('SELECT key, value FROM restaurant_settings').all();
+    const settings = {};
+    for (const r of rows) {
+      settings[r.key] = r.value;
+    }
+    res.json({ success: true, data: settings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const updateSettings = (req, res) => {
+  const updates = req.body || {};
+  const allowedKeys = [
+    'restaurant_name',
+    'google_review_url',
+    'owner_whatsapp',
+    'owner_email',
+    'whatsapp_country_code'
+  ];
+
+  try {
+    const upsert = db.prepare(`
+      INSERT INTO restaurant_settings (key, value, updated_at)
+      VALUES (?, ?, datetime('now'))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+    `);
+
+    db.transaction(() => {
+      for (const k of allowedKeys) {
+        if (updates[k] !== undefined) {
+          upsert.run(k, String(updates[k]).trim());
+        }
+      }
+    })();
+
+    const rows = db.prepare('SELECT key, value FROM restaurant_settings').all();
+    const settings = {};
+    for (const r of rows) settings[r.key] = r.value;
+
+    res.json({ success: true, data: settings, message: 'Settings saved successfully.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// Public Digital Receipt lookup by sessionId (for WhatsApp Digital Receipt & Review Funnel)
+const getPublicReceipt = (req, res) => {
+  const { sessionId } = req.params;
+  if (!sessionId) {
+    return res.status(400).json({ success: false, message: 'Session ID is required.' });
+  }
+
+  try {
+    const orders = db.prepare(`
+      SELECT o.*,
+        CASE
+          WHEN o.order_type = 'takeaway' THEN 'Takeaway'
+          WHEN o.order_type = 'delivery' THEN 'Free Home Delivery'
+          WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
+          ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
+        END as table_number
+      FROM orders o
+      LEFT JOIN tables t ON o.table_id = t.id
+      WHERE o.session_id = ? AND o.is_hidden = 0
+      ORDER BY o.placed_at ASC
+    `).all(sessionId);
+
+    if (orders.length === 0) {
+      return res.status(404).json({ success: false, message: 'Receipt not found.' });
+    }
+
+    for (const ord of orders) {
+      ord.items = db.prepare(`
+        SELECT oi.*, m.name, m.is_veg
+        FROM order_items oi
+        JOIN menu_items m ON oi.menu_item_id = m.id
+        WHERE oi.order_id = ? AND COALESCE(oi.is_cancelled, 0) = 0
+      `).all(ord.id);
+    }
+
+    const settingsRows = db.prepare('SELECT key, value FROM restaurant_settings').all();
+    const settings = {};
+    for (const r of settingsRows) settings[r.key] = r.value;
+
+    const existingFeedback = db.prepare(
+      'SELECT rating, comment, routed_to, created_at FROM receipt_feedback WHERE session_id = ? ORDER BY id DESC LIMIT 1'
+    ).get(sessionId);
+
+    const subtotal = orders.reduce((s, o) => s + (o.subtotal_amount > 0 ? o.subtotal_amount : o.total_amount + (o.discount_amount || 0)), 0);
+    const totalDiscount = orders.reduce((s, o) => s + (o.discount_amount || 0), 0);
+    const grandTotal = orders.reduce((s, o) => s + o.total_amount, 0);
+
+    res.json({
+      success: true,
+      data: {
+        sessionId,
+        tableId: orders[0].table_id,
+        tableNumber: orders[0].table_number,
+        orderType: orders[0].order_type || 'dine_in',
+        paymentMethod: orders[0].payment_method || 'Cash',
+        customerName: orders[0].customer_name || '',
+        customerPhone: orders[0].customer_phone || '',
+        placedAt: orders[0].placed_at,
+        orders,
+        subtotal,
+        totalDiscount,
+        grandTotal,
+        restaurantName: settings.restaurant_name || 'Yummy Bites',
+        googleReviewUrl: settings.google_review_url || '',
+        existingFeedback: existingFeedback || null
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// Public Feedback Funnel: 4-5 stars -> Google Maps Review redirect; 1-3 stars -> Private Customer Report
+const submitReceiptFeedback = (req, res) => {
+  const { sessionId } = req.params;
+  const { rating, comment = '', customerPhone = '' } = req.body;
+  const parsedRating = parseInt(rating);
+
+  if (!parsedRating || parsedRating < 1 || parsedRating > 5) {
+    return res.status(400).json({ success: false, message: 'Rating must be between 1 and 5.' });
+  }
+
+  try {
+    const order = db.prepare('SELECT id, table_id, customer_name, customer_phone FROM orders WHERE session_id = ? LIMIT 1').get(sessionId);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Receipt session not found.' });
+    }
+
+    const settingsRows = db.prepare('SELECT key, value FROM restaurant_settings').all();
+    const settings = {};
+    for (const r of settingsRows) settings[r.key] = r.value;
+
+    const isPositive = parsedRating >= 4;
+    const routedTo = isPositive ? 'google_review' : 'private_report';
+    let reportId = null;
+
+    db.transaction(() => {
+      if (!isPositive) {
+        const cleanComment = comment && comment.trim().length >= 3
+          ? comment.trim()
+          : 'Customer shared low satisfaction rating via digital receipt.';
+        const description = `[${parsedRating}★ Receipt Feedback | Session ${sessionId}${customerPhone ? ` | Tel: ${customerPhone}` : ''}] ${cleanComment}`;
+
+        const repInfo = db.prepare(`
+          INSERT INTO customer_reports (table_id, type, items, description, status, created_at)
+          VALUES (?, 'other', '[]', ?, 'unread', datetime('now'))
+        `).run(order.table_id, description);
+        reportId = repInfo.lastInsertRowid;
+      }
+
+      db.prepare(`
+        INSERT INTO receipt_feedback (session_id, table_id, rating, comment, customer_phone, routed_to, report_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(sessionId, order.table_id, parsedRating, comment.trim(), customerPhone.trim() || order.customer_phone || '', routedTo, reportId);
+    })();
+
+    if (!isPositive && reportId && req.io) {
+      const report = db.prepare(`
+        SELECT r.*,
+          CASE
+            WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || r.table_id) || ' (Deleted)'
+            ELSE COALESCE(t.table_number, 'Table ' || r.table_id)
+          END as table_number
+        FROM customer_reports r
+        LEFT JOIN tables t ON r.table_id = t.id
+        WHERE r.id = ?
+      `).get(reportId);
+      if (report) {
+        req.io.of('/admin').to('admin:global').emit('report:new', report);
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        rating: parsedRating,
+        routedTo,
+        googleReviewUrl: isPositive ? (settings.google_review_url || '') : null,
+        reportId
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+module.exports = {
+  getSettings,
+  updateSettings,
+  getPublicReceipt,
+  submitReceiptFeedback
+};

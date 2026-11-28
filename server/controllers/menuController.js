@@ -16,6 +16,39 @@ const getCategories = (req, res) => {
   res.json({ success: true, data: categories });
 };
 
+const getCategoryStations = (req, res) => {
+  const rows = db.prepare(`
+    SELECT DISTINCT m.category as name,
+           COALESCE(c.sort_order, 999) as sort_order,
+           COALESCE(c.station, 'Main Kitchen') as station
+    FROM menu_items m
+    LEFT JOIN categories c ON m.category = c.name
+    WHERE m.is_hidden = 0
+    ORDER BY sort_order ASC, m.category ASC
+  `).all();
+  res.json({ success: true, data: rows });
+};
+
+const updateCategoryStations = (req, res) => {
+  const { mappings } = req.body; // [{ name, station }]
+  if (!Array.isArray(mappings)) {
+    return res.status(400).json({ success: false, message: 'mappings array is required.' });
+  }
+  const stmt = db.prepare(`
+    INSERT INTO categories (name, station)
+    VALUES (?, ?)
+    ON CONFLICT(name) DO UPDATE SET station = excluded.station
+  `);
+  db.transaction(() => {
+    for (const m of mappings) {
+      if (m.name && m.station) {
+        stmt.run(m.name.trim(), m.station.trim());
+      }
+    }
+  })();
+  res.json({ success: true, message: 'Category station routing updated.' });
+};
+
 const updateCategoryOrder = (req, res) => {
   const { categories } = req.body;
   const insert = db.prepare(`
@@ -34,29 +67,32 @@ const updateCategoryOrder = (req, res) => {
 };
 
 const createMenuItem = (req, res) => {
-  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available } = req.body;
+  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station = '' } = req.body;
   const insert = db.prepare(`
-    INSERT INTO menu_items (name, description, price, cost_price, category, image_url, is_veg, tags, is_available)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO menu_items (name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const info = insert.run(
-    name, description, price, cost_price || 0, category, image_url, 
-    is_veg !== undefined ? is_veg : 1, 
-    tags || '[]', 
-    is_available !== undefined ? is_available : 1
+    name, description, price, cost_price || 0, category, image_url,
+    is_veg !== undefined ? is_veg : 1,
+    tags || '[]',
+    is_available !== undefined ? is_available : 1,
+    station || ''
   );
   res.json({ success: true, data: { id: info.lastInsertRowid } });
 };
 
 const updateMenuItem = (req, res) => {
   const { id } = req.params;
-  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available } = req.body;
+  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station } = req.body;
+  const existing = db.prepare('SELECT station FROM menu_items WHERE id = ?').get(id);
+  const nextStation = station !== undefined ? station : (existing?.station || '');
   const update = db.prepare(`
     UPDATE menu_items 
-    SET name=?, description=?, price=?, cost_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, updated_at=datetime('now')
+    SET name=?, description=?, price=?, cost_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, cost_price || 0, category, image_url, is_veg, tags, is_available, id);
+  update.run(name, description, price, cost_price || 0, category, image_url, is_veg, tags, is_available, nextStation, id);
   res.json({ success: true });
 };
 
@@ -143,6 +179,8 @@ const bulkImportMenu = (req, res) => {
 module.exports = {
   getMenu,
   getCategories,
+  getCategoryStations,
+  updateCategoryStations,
   updateCategoryOrder,
   createMenuItem,
   updateMenuItem,

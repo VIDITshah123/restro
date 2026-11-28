@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store';
 import api from '../../api';
 import { motion } from 'framer-motion';
-import { ChefHat, Lock, Mail, LogIn, Loader2, Eye, EyeOff } from 'lucide-react';
+import { ChefHat, Lock, Mail, LogIn, Loader2, Eye, EyeOff, KeyRound } from 'lucide-react';
+import PinSwitchModal from '../../components/common/PinSwitchModal';
 
 const GoogleIcon = () => (
   <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
@@ -30,10 +31,54 @@ const AdminLogin = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showPinLogin, setShowPinLogin] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const { login } = useAuthStore();
   const navigate = useNavigate();
+  const googleBtnRef = useRef(null);
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+
+  useEffect(() => {
+    if (!googleClientId || !googleBtnRef.current) return;
+    const renderGoogle = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async (response) => {
+          setLoginError('');
+          setIsLoading(true);
+          try {
+            const res = await api.post('/auth/google', { credential: response.credential });
+            if (res.data.success) {
+              login(res.data.data.token, res.data.data.role, res.data.data.email);
+              navigate('/admin/dashboard');
+            }
+          } catch (err) {
+            setLoginError(err.response?.data?.message || 'Google authentication failed.');
+          } finally {
+            setIsLoading(false);
+          }
+        }
+      });
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 318
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderGoogle();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = renderGoogle;
+      document.body.appendChild(script);
+    }
+  }, [googleClientId, login, navigate]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -52,23 +97,9 @@ const AdminLogin = () => {
     }
   };
 
-  const handleGoogleAdminLogin = async () => {
-    if (!email || !email.includes('@')) {
-      setLoginError('Please enter your Admin Google Email below first.');
-      return;
-    }
-    setLoginError('');
-    setIsLoading(true);
-    try {
-      const res = await api.post('/auth/google', { email });
-      if (res.data.success) {
-        login(res.data.data.token, res.data.data.role, res.data.data.email);
-        navigate('/admin/dashboard');
-      }
-    } catch (err) {
-      setLoginError(err.response?.data?.message || 'Access denied. Account is not registered as Admin.');
-    } finally {
-      setIsLoading(false);
+  const handleGoogleAdminLogin = () => {
+    if (!googleClientId) {
+      setLoginError('Google Sign-In requires VITE_GOOGLE_CLIENT_ID & GOOGLE_CLIENT_ID in .env. Use Email + Password or 4-Digit PIN.');
     }
   };
 
@@ -98,17 +129,29 @@ const AdminLogin = () => {
 
         {/* Card */}
         <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_60px_rgba(0,0,0,0.6)] p-8 space-y-5">
-          {/* Google Quick Sign-In */}
-          <motion.button
+          {/* Google Quick Sign-In (Official GSI when configured) */}
+          {googleClientId ? (
+            <div ref={googleBtnRef} className="flex justify-center" />
+          ) : (
+            <motion.button
+              type="button"
+              onClick={handleGoogleAdminLogin}
+              disabled={isLoading}
+              whileTap={{ scale: 0.98 }}
+              className="w-full flex items-center justify-center gap-3 bg-white text-gray-900 hover:bg-gray-100 font-bold py-3 px-4 rounded-xl text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
+            >
+              <GoogleIcon />
+              <span>Sign In with Google</span>
+            </motion.button>
+          )}
+
+          <button
             type="button"
-            onClick={handleGoogleAdminLogin}
-            disabled={isLoading}
-            whileTap={{ scale: 0.98 }}
-            className="w-full flex items-center justify-center gap-3 bg-white text-gray-900 hover:bg-gray-100 font-bold py-3 px-4 rounded-xl text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
+            onClick={() => setShowPinLogin(true)}
+            className="w-full flex items-center justify-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 font-bold py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer"
           >
-            <GoogleIcon />
-            <span>Sign In with Google</span>
-          </motion.button>
+            <KeyRound size={14} /> Quick Login with 4-Digit PIN
+          </button>
 
           <div className="relative flex items-center justify-center">
             <div className="border-t border-white/10 w-full" />
@@ -180,6 +223,7 @@ const AdminLogin = () => {
           </form>
         </div>
       </motion.div>
+      <PinSwitchModal isOpen={showPinLogin} onClose={() => setShowPinLogin(false)} />
     </div>
   );
 };

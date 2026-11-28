@@ -5,6 +5,7 @@ import ErrorBoundary from './components/common/ErrorBoundary';
 import MenuPage from './pages/customer/MenuPage';
 import CartPage from './pages/customer/CartPage';
 import OrderStatusPage from './pages/customer/OrderStatusPage';
+import ReceiptFunnelPage from './pages/customer/ReceiptFunnelPage';
 
 import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
@@ -13,6 +14,7 @@ import OrdersPage from './pages/admin/OrdersPage';
 import MenuManagementPage from './pages/admin/MenuManagementPage';
 import TablesPage from './pages/admin/TablesPage';
 import AnalyticsPage from './pages/admin/AnalyticsPage';
+import ShiftClosingPage from './pages/admin/ShiftClosingPage';
 
 import KOTBoard from './pages/kitchen/KOTBoard';
 import KOTHistory from './pages/kitchen/KOTHistory';
@@ -41,6 +43,7 @@ function App() {
           <Route path="/menu/:tableId" element={<MenuPage />} />
           <Route path="/cart" element={<CartPage />} />
           <Route path="/order-status/:orderId" element={<OrderStatusPage />} />
+          <Route path="/receipt/:sessionId" element={<ReceiptFunnelPage />} />
 
           {/* Admin Portal */}
           <Route path="/admin/login" element={<AdminLogin />} />
@@ -60,6 +63,7 @@ function App() {
             <Route path="kot-history" element={<KOTHistory />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="cancellations" element={<CancellationLogPage />} />
+            <Route path="shifts" element={<ShiftClosingPage />} />
           </Route>
 
           {/* Kitchen Portal */}

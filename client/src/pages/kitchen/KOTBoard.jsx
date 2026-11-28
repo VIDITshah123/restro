@@ -92,6 +92,9 @@ const KOTCard = ({ kot, onStatusUpdate }) => {
         <div className="flex-1 min-w-0 pr-2">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-black text-amber-500 font-mono tracking-tight">{kot.kot_number}</h2>
+            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+              {kot.station || 'Main Kitchen'}
+            </span>
             {isTakeaway && (
               <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
                 <ShoppingBag size={10} /> Takeaway
@@ -269,6 +272,7 @@ const KOTCard = ({ kot, onStatusUpdate }) => {
 const KOTBoard = () => {
   const [kots, setKots] = useState([]);
   const [filter, setFilter] = useState('all');
+  const [stationFilter, setStationFilter] = useState('All Stations');
 
   const fetchKots = async () => {
     try {
@@ -310,7 +314,7 @@ const KOTBoard = () => {
     }
   );
 
-  // Listen for item cancellations from admin/waiter
+  // Listen for item cancellations and table transfers from admin/waiter
   useEffect(() => {
     const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
     const socket = io(`${SOCKET_URL}/admin`);
@@ -327,6 +331,9 @@ const KOTBoard = () => {
         })
       );
     });
+    socket.on('table:transferred', () => {
+      fetchKots();
+    });
     return () => socket.disconnect();
   }, []);
 
@@ -338,17 +345,29 @@ const KOTBoard = () => {
     );
   };
 
+  const stationNames = ['All Stations', ...Array.from(new Set([
+    'Main Kitchen',
+    'Bar / Beverages',
+    'Tandoor / Grill',
+    'Desserts / Bakery',
+    ...kots.map(k => k.station || 'Main Kitchen')
+  ]))];
+
+  const stationScopedKots = stationFilter === 'All Stations'
+    ? kots
+    : kots.filter((k) => (k.station || 'Main Kitchen') === stationFilter);
+
   const FILTERS = ['all', 'received', 'accepted', 'preparing', 'ready'];
   const COUNTS = FILTERS.reduce((acc, f) => {
-    acc[f] = f === 'all' ? kots.length : kots.filter((k) => k.status === f).length;
+    acc[f] = f === 'all' ? stationScopedKots.length : stationScopedKots.filter((k) => k.status === f).length;
     return acc;
   }, {});
-  const visibleKots = filter === 'all' ? kots : kots.filter((k) => k.status === filter);
+  const visibleKots = filter === 'all' ? stationScopedKots : stationScopedKots.filter((k) => k.status === filter);
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-gray-200">
       {/* Top Bar */}
-      <div className="sticky top-0 z-10 bg-[#0a0a0a]/90 backdrop-blur-xl border-b border-white/5 px-6 py-4">
+      <div className="sticky top-0 z-10 bg-[#0a0a0a]/90 backdrop-blur-xl border-b border-white/5 px-6 py-4 space-y-3">
         <div className="flex justify-between items-center flex-wrap gap-4">
           <div className="flex items-center gap-3">
             <ChefHat size={28} className="text-amber-500" />
@@ -356,7 +375,7 @@ const KOTBoard = () => {
               <h1 className="text-2xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight leading-tight">
                 Kitchen Display
               </h1>
-              <p className="text-gray-600 text-xs uppercase tracking-widest">{kots.length} active KOTs</p>
+              <p className="text-gray-600 text-xs uppercase tracking-widest">{visibleKots.length} active KOTs</p>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -380,6 +399,28 @@ const KOTBoard = () => {
               <History size={13} /> History
             </a>
           </div>
+        </div>
+
+        {/* Station-Based KOT Routing Tabs */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {stationNames.map(st => {
+            const stCount = st === 'All Stations'
+              ? kots.length
+              : kots.filter(k => (k.station || 'Main Kitchen') === st).length;
+            return (
+              <button
+                key={st}
+                onClick={() => setStationFilter(st)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border transition-all cursor-pointer ${
+                  stationFilter === st
+                    ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                    : 'bg-white/[0.03] border-white/5 text-gray-500 hover:text-gray-300'
+                }`}
+              >
+                {st} ({stCount})
+              </button>
+            );
+          })}
         </div>
       </div>
 

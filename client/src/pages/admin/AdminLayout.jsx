@@ -1,9 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
+import PinSwitchModal from '../../components/common/PinSwitchModal';
 
 const playChime = () => {
   try {
@@ -80,6 +81,7 @@ const AdminLayout = () => {
   const [hasBillRequests, setHasBillRequests] = useState(false);
   const [helpRequests, setHelpRequests] = useState([]);
   const [unreadReportsCount, setUnreadReportsCount] = useState(0);
+  const [showPinSwitch, setShowPinSwitch] = useState(false);
   const socketRef = useRef(null);
   const helpRequestsRef = useRef([]);
 
@@ -202,6 +204,7 @@ const AdminLayout = () => {
     { name: 'KOT History', path: '/admin/kot-history', icon: History },
     { name: 'Reports', path: '/admin/reports', icon: Flag },
     { name: 'Cancellations', path: '/admin/cancellations', icon: XCircle },
+    { name: 'Shift / Z-Report', path: '/admin/shifts', icon: Wallet },
   ];
 
   return (
@@ -256,8 +259,15 @@ const AdminLayout = () => {
           })}
         </nav>
 
-        {/* Logout */}
-        <div className="p-3 border-t border-white/5">
+        {/* Quick Switch PIN + Logout */}
+        <div className="p-3 border-t border-white/5 space-y-1">
+          <button
+            onClick={() => setShowPinSwitch(true)}
+            className="flex items-center gap-3 w-full px-4 py-2.5 text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-amber-500/20 cursor-pointer"
+          >
+            <KeyRound size={16} strokeWidth={1.75} />
+            Switch User (PIN)
+          </button>
           <button
             onClick={handleLogout}
             className="flex items-center gap-3 w-full px-4 py-3 text-red-400/70 hover:text-red-400 hover:bg-red-500/5 rounded-xl font-medium text-sm transition-all border border-transparent hover:border-red-500/10"
@@ -266,6 +276,7 @@ const AdminLayout = () => {
             Logout
           </button>
         </div>
+        <PinSwitchModal isOpen={showPinSwitch} onClose={() => setShowPinSwitch(false)} />
       </aside>
 
       {/* Main Content */}

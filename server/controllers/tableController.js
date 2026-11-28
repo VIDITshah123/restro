@@ -379,6 +379,105 @@ const unmergeTables = (req, res) => {
   }
 };
 
+// ── Table Transfer / Swap (Move Session to Another Table) ────────────────────
+const transferTableSession = (req, res) => {
+  const { sourceTableId, targetTableId } = req.body;
+  if (!sourceTableId || !targetTableId) {
+    return res.status(400).json({ success: false, message: 'Source and target table IDs are required.' });
+  }
+  if (parseInt(sourceTableId) === parseInt(targetTableId)) {
+    return res.status(400).json({ success: false, message: 'Source and target table cannot be the same.' });
+  }
+
+  try {
+    const source = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parseInt(sourceTableId));
+    const target = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parseInt(targetTableId));
+    if (!source || !target) {
+      return res.status(404).json({ success: false, message: 'Source or target table not found.' });
+    }
+
+    const sourceGroup = resolveMergedGroup(source.id);
+    const targetGroup = resolveMergedGroup(target.id);
+
+    if (sourceGroup.primaryId === targetGroup.primaryId) {
+      return res.status(409).json({ success: false, message: 'Source and target belong to the same merged group.' });
+    }
+
+    const targetPh = targetGroup.groupIds.map(() => '?').join(',');
+    const targetRows = db.prepare(`SELECT id, status FROM tables WHERE id IN (${targetPh})`).all(...targetGroup.groupIds);
+    if (targetRows.some(r => r.status === 'hold')) {
+      return res.status(409).json({
+        success: false,
+        message: 'Target table already has an active order. Please transfer to a Free or Guests Seated table.'
+      });
+    }
+
+    const sourcePh = sourceGroup.groupIds.map(() => '?').join(',');
+    const sourceRows = db.prepare(`SELECT id, status FROM tables WHERE id IN (${sourcePh})`).all(...sourceGroup.groupIds);
+    const activeOrders = db.prepare(
+      `SELECT id FROM orders WHERE table_id IN (${sourcePh}) AND status != 'billed'`
+    ).all(...sourceGroup.groupIds);
+
+    const hasActiveOrders = activeOrders.length > 0 || sourceRows.some(r => r.status === 'hold');
+    const newTargetStatus = hasActiveOrders ? 'hold' : (sourceRows.some(r => r.status === 'occupied') ? 'occupied' : 'free');
+    const newTargetOccupied = newTargetStatus === 'free' ? 0 : 1;
+
+    db.transaction(() => {
+      if (activeOrders.length > 0) {
+        const ordPh = activeOrders.map(() => '?').join(',');
+        const ordIds = activeOrders.map(o => o.id);
+        db.prepare(`UPDATE orders SET table_id = ?, updated_at = datetime('now') WHERE id IN (${ordPh})`)
+          .run(targetGroup.primaryId, ...ordIds);
+        db.prepare(`UPDATE kot SET table_id = ?, updated_at = datetime('now') WHERE order_id IN (${ordPh})`)
+          .run(targetGroup.primaryId, ...ordIds);
+      }
+
+      // Move any unread customer reports for active session
+      db.prepare(`UPDATE customer_reports SET table_id = ? WHERE table_id IN (${sourcePh}) AND status = 'unread'`)
+        .run(targetGroup.primaryId, ...sourceGroup.groupIds);
+
+      // Free source tables & activate target tables
+      db.prepare(`UPDATE tables SET status = 'free', is_occupied = 0, updated_at = datetime('now') WHERE id IN (${sourcePh})`)
+        .run(...sourceGroup.groupIds);
+      db.prepare(`UPDATE tables SET status = ?, is_occupied = ?, updated_at = datetime('now') WHERE id IN (${targetPh})`)
+        .run(newTargetStatus, newTargetOccupied, ...targetGroup.groupIds);
+    })();
+
+    if (req.io) {
+      for (const sid of sourceGroup.groupIds) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: sid, status: 'free' });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: sid, status: 'free' });
+      }
+      for (const tid of targetGroup.groupIds) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: tid, status: newTargetStatus });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: tid, status: newTargetStatus });
+      }
+      const transferPayload = {
+        fromTableId: sourceGroup.primaryId,
+        fromTableNumber: sourceGroup.primaryTable?.table_number || source.table_number,
+        toTableId: targetGroup.primaryId,
+        toTableNumber: targetGroup.primaryTable?.table_number || target.table_number
+      };
+      req.io.of('/admin').emit('table:transferred', transferPayload);
+      req.io.of('/kitchen').emit('table:transferred', transferPayload);
+      req.io.of('/waiter').emit('table:transferred', transferPayload);
+    }
+
+    res.json({
+      success: true,
+      message: `Session moved from ${sourceGroup.primaryTable?.table_number || source.table_number} to ${targetGroup.primaryTable?.table_number || target.table_number}.`,
+      data: {
+        fromTableId: sourceGroup.primaryId,
+        toTableId: targetGroup.primaryId,
+        movedOrdersCount: activeOrders.length,
+        targetStatus: newTargetStatus
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   resolveMergedGroup,
   getTables,
@@ -388,6 +487,7 @@ module.exports = {
   updateTableStatus,
   mergeTables,
   unmergeTables,
+  transferTableSession,
   getTableGroups,
   createTableGroup,
   deleteTableGroup

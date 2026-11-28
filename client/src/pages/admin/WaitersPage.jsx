@@ -29,6 +29,7 @@ const WaitersPage = () => {
     email: '',
     userid: '',
     password: '',
+    pin: '',
     is_active: 1,
     can_place_order: 1,
     can_cancel_order: 0,
@@ -59,6 +60,7 @@ const WaitersPage = () => {
         email: waiter.email || '',
         userid: waiter.userid,
         password: '',
+        pin: '',
         is_active: waiter.is_active,
         can_place_order: waiter.can_place_order !== undefined ? waiter.can_place_order : 1,
         can_cancel_order: waiter.can_cancel_order || 0,
@@ -72,6 +74,7 @@ const WaitersPage = () => {
         email: '',
         userid: '',
         password: '',
+        pin: '',
         is_active: 1,
         can_place_order: 1,
         can_cancel_order: 0,
@@ -200,7 +203,9 @@ const WaitersPage = () => {
                           <Mail size={12} className="shrink-0" />
                           {waiter.email || 'No Google Email'}
                         </p>
-                        <p className="font-mono text-[10px] text-gray-600 truncate">ID: @{waiter.userid}</p>
+                        <p className="font-mono text-[10px] text-gray-600 truncate">
+                          ID: @{waiter.userid} {waiter.has_pin ? '· 🔑 PIN Set' : ''}
+                        </p>
                       </div>
                     </div>
 
@@ -350,7 +355,7 @@ const WaitersPage = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className={labelClass}>User ID</label>
                     <input
@@ -358,17 +363,29 @@ const WaitersPage = () => {
                       value={form.userid}
                       onChange={e => setForm({ ...form, userid: e.target.value })}
                       className={inputClass}
-                      placeholder="e.g. rahul01"
+                      placeholder="rahul01"
                     />
                   </div>
                   <div>
-                    <label className={labelClass}>Password <span className="text-gray-600 font-normal normal-case">(Optional)</span></label>
+                    <label className={labelClass}>Password</label>
                     <input
                       type="password"
                       value={form.password}
                       onChange={e => setForm({ ...form, password: e.target.value })}
                       className={inputClass}
-                      placeholder="••••••••"
+                      placeholder="••••••"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>4-Digit PIN</label>
+                    <input
+                      type="password"
+                      maxLength={4}
+                      pattern="\d{4}"
+                      value={form.pin}
+                      onChange={e => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                      className={`${inputClass} font-mono`}
+                      placeholder={editingWaiter?.has_pin ? '••••' : '1111'}
                     />
                   </div>
                 </div>

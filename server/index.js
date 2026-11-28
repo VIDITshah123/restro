@@ -20,17 +20,26 @@ const waiterController = require('./controllers/waiterController');
 const variantController = require('./controllers/variantController');
 const reportController = require('./controllers/reportController');
 const staffController = require('./controllers/staffController');
+const settingsController = require('./controllers/settingsController');
+const shiftController = require('./controllers/shiftController');
+const { corsOriginValidator, enforceHttpsMiddleware } = require('./config/security');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
-// Enable CORS for frontend and API
-app.use(cors());
+// Enforce HTTPS & security headers in production + explicit CORS origin allowlist
+app.use(enforceHttpsMiddleware);
+app.use(cors({ origin: corsOriginValidator, credentials: true }));
 app.use(express.json());
 
-// Set up Socket.IO
+// Set up Socket.IO with CORS allowlist
 const io = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }
+  cors: {
+    origin: corsOriginValidator,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+    credentials: true
+  }
 });
 
 // Pass IO instance to req
@@ -94,11 +103,15 @@ app.post('/api/auth/login', authController.login);
 app.post('/api/auth/google', authController.googleLogin);
 app.post('/api/auth/waiter-login', waiterController.waiterLogin);
 app.post('/api/auth/waiter-google', waiterController.googleWaiterLogin);
+app.post('/api/auth/pin-switch', authController.pinSwitch);
+app.post('/api/auth/pin', authenticate, authorize(['admin', 'manager']), authController.updateMyPin);
 app.post('/api/auth/logout', authenticate, authController.logout);
 
 // Menu
 app.get('/api/menu', variantController.getMenuWithVariants);
 app.get('/api/menu/categories', menuController.getCategories);
+app.get('/api/menu/stations', menuController.getCategoryStations);
+app.post('/api/menu/stations', authenticate, authorize('admin'), menuController.updateCategoryStations);
 app.post('/api/menu/categories/order', authenticate, authorize('admin'), menuController.updateCategoryOrder);
 app.post('/api/menu/bulk', authenticate, authorize('admin'), menuController.bulkImportMenu);
 app.post('/api/menu', authenticate, authorize('admin'), menuController.createMenuItem);
@@ -119,6 +132,7 @@ app.delete('/api/table-groups/:id', authenticate, authorize('admin'), tableContr
 
 // Tables — ORDER MATTERS: specific paths before :param paths
 app.post('/api/tables/merge', authenticate, tableController.mergeTables);
+app.post('/api/tables/transfer', authenticate, tableController.transferTableSession);
 app.get('/api/tables', tableController.getTables);
 app.post('/api/tables', authenticate, authorize('admin'), tableController.createTable);
 app.get('/api/tables/:tableId', tableController.getTableById);
@@ -138,8 +152,9 @@ app.post('/api/orders/:id/request-bill', orderController.requestBill);
 app.post('/api/orders/:id/add-items', authenticate, orderController.addItemsToOrder);
 app.delete('/api/orders/history/clear', authenticate, authorize('admin'), orderController.clearOrderHistory);
 
-// Order Item Cancellation
+// Order Item Cancellation & Complimentary Controls
 app.patch('/api/order-items/:id/cancel', authenticate, orderController.cancelOrderItem);
+app.patch('/api/order-items/:id/complimentary', authenticate, authorize(['admin', 'manager']), orderController.toggleComplimentaryItem);
 
 // Cancellation Log
 app.get('/api/cancellations', authenticate, authorize(['admin', 'manager']), orderController.getCancellationLog);
@@ -186,6 +201,19 @@ app.post('/api/staff', authenticate, authorize(['admin', 'manager']), staffContr
 app.get('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.getStaffById);
 app.put('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.updateStaff);
 app.delete('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteStaff);
+
+// Restaurant Settings & Public Digital Receipt / Review Funnel
+app.get('/api/settings', authenticate, authorize(['admin', 'manager']), settingsController.getSettings);
+app.put('/api/settings', authenticate, authorize('admin'), settingsController.updateSettings);
+app.get('/api/public/receipt/:sessionId', settingsController.getPublicReceipt);
+app.post('/api/public/receipt/:sessionId/feedback', settingsController.submitReceiptFeedback);
+
+// Cash Register Shifts & Day-End Z-Report
+app.get('/api/shifts/current', authenticate, authorize(['admin', 'manager']), shiftController.getCurrentShift);
+app.post('/api/shifts/open', authenticate, authorize(['admin', 'manager']), shiftController.openShift);
+app.post('/api/shifts/payout', authenticate, authorize(['admin', 'manager']), shiftController.addCashPayout);
+app.post('/api/shifts/close', authenticate, authorize(['admin', 'manager']), shiftController.closeShift);
+app.get('/api/shifts/history', authenticate, authorize(['admin', 'manager']), shiftController.getShiftHistory);
 
 // --- AI Service Proxy with Resilient Fallbacks --- //
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));

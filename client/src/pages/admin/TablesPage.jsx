@@ -3,7 +3,7 @@ import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Download, Trash2, ShoppingBag, Plus, Grid3x3, Users, Layers,
-  GitMerge, X, AlertCircle, Check, Utensils, Receipt, Bell, Bike
+  GitMerge, X, AlertCircle, Check, Utensils, Receipt, Bell, Bike, ArrowRightLeft
 } from 'lucide-react';
 import AppDialog, { useDialog } from '../../components/AppDialog';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
@@ -50,6 +50,13 @@ const TablesPage = () => {
   const [activeReports, setActiveReports] = useState([]);
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [printBill, setPrintBill] = useState(false);
+  const [settledReceipt, setSettledReceipt] = useState(null);
+
+  // Table Transfer State
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferSourceTable, setTransferSourceTable] = useState(null);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [transferError, setTransferError] = useState('');
 
   const loadBillRequests = () => {
     try { return new Set(JSON.parse(localStorage.getItem('billRequestedTables') || '[]')); }
@@ -168,6 +175,11 @@ const TablesPage = () => {
     });
 
     socket.on('order:billed', () => {
+      fetchTables();
+      fetchPendingBilling();
+    });
+
+    socket.on('table:transferred', () => {
       fetchTables();
       fetchPendingBilling();
     });
@@ -329,6 +341,7 @@ const TablesPage = () => {
     const targetTable = table.merged_with_id
       ? (tables.find(t => t.id === table.merged_with_id) || table)
       : table;
+    setSettledReceipt(null);
     setSelectedBillingTarget({ type: 'table', id: targetTable.id, data: targetTable });
     setBillingDetail(null);
     setActiveReports([]);
@@ -357,6 +370,7 @@ const TablesPage = () => {
 
   // Open billing modal for takeaway / delivery direct order
   const openDirectOrderBilling = (order) => {
+    setSettledReceipt(null);
     setSelectedBillingTarget({ type: 'order', id: order.id, data: order });
     setActiveReports([]);
     setBillingLoading(false);
@@ -378,9 +392,31 @@ const TablesPage = () => {
     setSelectedBillingTarget(null);
     setBillingDetail(null);
     setActiveReports([]);
+    setSettledReceipt(null);
   };
 
-  const handleGenerateBill = async () => {
+  const handleToggleComplimentary = async (item) => {
+    let reason = '';
+    if (!item.is_complimentary) {
+      reason = window.prompt(`Enter mandatory reason to mark "${item.name}" complimentary (e.g. Owner Comp, Kitchen Delay):`);
+      if (!reason || !reason.trim()) return;
+    }
+    try {
+      await api.patch(`/order-items/${item.id}/complimentary`, {
+        isComplimentary: !item.is_complimentary,
+        reason: reason.trim()
+      });
+      if (selectedBillingTarget?.type === 'table') {
+        const res = await api.get(`/billing/${selectedBillingTarget.id}`);
+        setBillingDetail(prev => ({ ...prev, ...res.data.data }));
+      }
+      fetchPendingBilling();
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to update complimentary item.', { title: 'Error', danger: true });
+    }
+  };
+
+  const handleGenerateBill = async (discountPayload = {}) => {
     if (!selectedBillingTarget) return;
 
     const label = billingDetail?.tableLabel || 'this order';
@@ -391,8 +427,13 @@ const TablesPage = () => {
     if (!confirmed) return;
 
     try {
+      let res;
       if (selectedBillingTarget.type === 'table') {
-        await api.post(`/billing/${selectedBillingTarget.id}/generate`, { payment_method: paymentMethod, printBill });
+        res = await api.post(`/billing/${selectedBillingTarget.id}/generate`, {
+          payment_method: paymentMethod,
+          printBill,
+          ...discountPayload
+        });
         setBillRequestedTables(prev => {
           const next = new Set(prev);
           next.delete(selectedBillingTarget.id);
@@ -401,19 +442,63 @@ const TablesPage = () => {
           return next;
         });
       } else {
-        await api.post(`/orders/${selectedBillingTarget.id}/bill-single`, { payment_method: paymentMethod, printBill });
+        res = await api.post(`/orders/${selectedBillingTarget.id}/bill-single`, {
+          payment_method: paymentMethod,
+          printBill,
+          ...discountPayload
+        });
       }
 
       if (printBill) {
         window.print();
       }
 
-      closeBillingModal();
+      setSettledReceipt({
+        sessionId: res.data.sessionId,
+        tableLabel: label,
+        grandTotal: res.data.grandTotal ?? billingDetail?.grandTotal ?? 0,
+        subtotal: res.data.subtotal ?? billingDetail?.grandTotal ?? 0,
+        discountAmount: res.data.discountAmount || 0,
+        paymentMethod,
+        customerPhone: billingDetail?.customerPhone || ''
+      });
       fetchTables();
       fetchPendingBilling();
-      await showAlert(`Bill generated successfully for ${label}!`, { title: 'Success ✓' });
-    } catch {
-      await showAlert('Failed to generate bill. Please try again.', { title: 'Error', danger: true });
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to generate bill. Please try again.', { title: 'Error', danger: true });
+    }
+  };
+
+  // Transfer Session to Another Table
+  const openTransferModal = (table) => {
+    const primary = table.merged_with_id
+      ? (tables.find(t => t.id === table.merged_with_id) || table)
+      : table;
+    setTransferSourceTable(primary);
+    setTransferTargetId('');
+    setTransferError('');
+    setShowTransferModal(true);
+  };
+
+  const handleTransferTable = async () => {
+    setTransferError('');
+    if (!transferSourceTable || !transferTargetId) {
+      setTransferError('Please select a target table.');
+      return;
+    }
+    try {
+      const res = await api.post('/tables/transfer', {
+        sourceTableId: transferSourceTable.id,
+        targetTableId: parseInt(transferTargetId)
+      });
+      setShowTransferModal(false);
+      setTransferSourceTable(null);
+      setTransferTargetId('');
+      fetchTables();
+      fetchPendingBilling();
+      await showAlert(res.data?.message || 'Table session transferred!', { title: 'Session Moved ✓' });
+    } catch (err) {
+      setTransferError(err.response?.data?.message || 'Failed to transfer table.');
     }
   };
 
@@ -748,6 +833,16 @@ const TablesPage = () => {
                   </button>
                 )}
 
+                {/* Transfer / Move Session button when table is seated or active */}
+                {(st === 'hold' || st === 'occupied' || hasBillableOrders) && (
+                  <button
+                    onClick={() => openTransferModal(table)}
+                    className="w-full bg-purple-500/10 text-purple-300 border border-purple-500/20 font-bold text-xs py-2 rounded-xl hover:bg-purple-500/20 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowRightLeft size={12} /> Move / Swap Table
+                  </button>
+                )}
+
                 {/* Unmerge */}
                 {(mergedWithTable || isMergedInto) && (
                   <button onClick={() => handleUnmerge(table)}
@@ -994,7 +1089,79 @@ const TablesPage = () => {
         printBill={printBill}
         setPrintBill={setPrintBill}
         onGenerateBill={handleGenerateBill}
+        onToggleComplimentary={handleToggleComplimentary}
+        settledReceipt={settledReceipt}
       />
+
+      {/* Transfer Table Session Modal */}
+      <AnimatePresence>
+        {showTransferModal && transferSourceTable && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setShowTransferModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 15 }}
+              className="bg-[#0f0f0f] border border-purple-500/30 rounded-2xl p-6 w-full max-w-sm shadow-2xl"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <ArrowRightLeft size={18} className="text-purple-400" />
+                <h2 className="text-lg font-black text-white">Move Session to Another Table</h2>
+              </div>
+              <p className="text-xs text-gray-500 mb-4">
+                Transfer all active orders, KOTs, and session status from <strong className="text-amber-400">{transferSourceTable.table_number}</strong> to a free or seated table.
+              </p>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                    Target Table
+                  </label>
+                  <select
+                    value={transferTargetId}
+                    onChange={e => { setTransferTargetId(e.target.value); setTransferError(''); }}
+                    className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-purple-500/50"
+                  >
+                    <option value="">Select destination table...</option>
+                    {tables
+                      .filter(t => t.id !== transferSourceTable.id && !t.merged_with_id && t.status !== 'hold')
+                      .map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.group_name ? `[${t.group_name}] ` : ''}{t.table_number} ({t.status || 'free'})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {transferError && (
+                  <div className="flex items-center gap-2 text-red-400 text-xs bg-red-500/10 border border-red-500/20 rounded-xl p-3">
+                    <AlertCircle size={13} /> {transferError}
+                  </div>
+                )}
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTransferModal(false)}
+                    className="flex-1 py-2.5 border border-white/10 text-gray-400 rounded-xl text-sm font-bold hover:bg-white/5 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTransferTable}
+                    className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-purple-500 text-white rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <ArrowRightLeft size={14} /> Move Session
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

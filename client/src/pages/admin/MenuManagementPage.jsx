@@ -6,6 +6,8 @@ import * as XLSX from 'xlsx';
 const MenuManagementPage = () => {
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [categoryStations, setCategoryStations] = useState([]);
+  const [isStationModalOpen, setIsStationModalOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [draggedCatIndex, setDraggedCatIndex] = useState(null);
@@ -30,6 +32,7 @@ const MenuManagementPage = () => {
     image_url: '',
     is_veg: 1,
     is_available: 1,
+    station: '',
     tags: []
   });
   const [tagInput, setTagInput] = useState('');
@@ -41,10 +44,14 @@ const MenuManagementPage = () => {
 
   const fetchMenu = async () => {
     try {
-      const res = await api.get('/menu');
+      const [res, catRes, stRes] = await Promise.all([
+        api.get('/menu'),
+        api.get('/menu/categories'),
+        api.get('/menu/stations')
+      ]);
       setMenu(res.data.data);
-      const catRes = await api.get('/menu/categories');
       setCategories(catRes.data.data);
+      setCategoryStations(stRes.data.data || []);
     } catch (err) {
       console.error(err);
     }
@@ -134,6 +141,7 @@ const MenuManagementPage = () => {
         image_url: item.image_url || '',
         is_veg: item.is_veg,
         is_available: item.is_available,
+        station: item.station || '',
         tags: item.tags ? (typeof item.tags === 'string' ? JSON.parse(item.tags) : item.tags) : []
       };
       setFormData(parsed);
@@ -144,7 +152,7 @@ const MenuManagementPage = () => {
     } else {
       setEditingItem(null);
       setFormData({
-        name: '', description: '', price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_available: 1, tags: []
+        name: '', description: '', price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_available: 1, station: '', tags: []
       });
       setImagePreview(null);
       setComboSelections({});
@@ -302,6 +310,16 @@ const MenuManagementPage = () => {
     }
   };
 
+  const saveCategoryStations = async () => {
+    try {
+      await api.post('/menu/stations', { mappings: categoryStations });
+      setIsStationModalOpen(false);
+      fetchMenu();
+    } catch (err) {
+      alert('Error saving KOT station routing');
+    }
+  };
+
   const downloadFormat = () => {
     const wsData = [
       ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'],
@@ -414,6 +432,9 @@ const MenuManagementPage = () => {
               <FileSpreadsheet size={15} /> Import
             </button>
           </div>
+          <button onClick={() => setIsStationModalOpen(true)} className="bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 hover:bg-cyan-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all cursor-pointer">
+            KOT Stations
+          </button>
           <button onClick={() => setIsCategoryModalOpen(true)} className="bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all">
             Manage Categories
           </button>
@@ -568,6 +589,20 @@ const MenuManagementPage = () => {
                     <datalist id="categories">{categories.map(c => <option key={c} value={c} />)}</datalist>
                   </div>
                 )}
+              </div>
+              <div>
+                <label className={labelCls}>KOT Station Override (Optional — inherits from Category if blank)</label>
+                <select
+                  value={formData.station || ''}
+                  onChange={e => setFormData({ ...formData, station: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="" className="bg-[#0f0f0f]">Inherit Category Station</option>
+                  <option value="Main Kitchen" className="bg-[#0f0f0f]">Main Kitchen</option>
+                  <option value="Bar / Beverages" className="bg-[#0f0f0f]">Bar / Beverages</option>
+                  <option value="Tandoor / Grill" className="bg-[#0f0f0f]">Tandoor / Grill</option>
+                  <option value="Desserts / Bakery" className="bg-[#0f0f0f]">Desserts / Bakery</option>
+                </select>
               </div>
               <div>
                 <label className={labelCls}>Description</label>
@@ -755,6 +790,48 @@ const MenuManagementPage = () => {
             <div className="flex justify-end gap-3 border-t border-white/10 px-6 py-4">
               <button onClick={() => setIsCategoryModalOpen(false)} className="px-5 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 rounded-xl font-medium text-sm transition-all">Cancel</button>
               <button onClick={saveCategoryOrder} className="px-5 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black rounded-xl text-sm uppercase tracking-wider transition-all">Save Order</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isStationModalOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setIsStationModalOpen(false)}>
+          <div className="bg-[#0f0f0f] border border-cyan-500/20 rounded-2xl shadow-[0_0_40px_rgba(0,0,0,0.8)] max-w-md w-full" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-5 border-b border-white/10 flex justify-between items-center">
+              <div>
+                <h2 className="text-lg font-serif font-black text-gray-100">Station-Based KOT Routing</h2>
+                <p className="text-xs text-gray-500 mt-0.5">Route each menu category to its Kitchen, Bar, Grill, or Dessert display.</p>
+              </div>
+              <button onClick={() => setIsStationModalOpen(false)} className="text-gray-600 hover:text-gray-300 bg-white/5 rounded-full p-1.5 transition-colors cursor-pointer"><X size={14} /></button>
+            </div>
+            <div className="p-5 space-y-3 max-h-80 overflow-y-auto">
+              {categoryStations.length === 0 ? (
+                <p className="text-xs text-gray-500 text-center py-6">No categories found yet.</p>
+              ) : (
+                categoryStations.map((cs, idx) => (
+                  <div key={cs.name} className="flex items-center justify-between gap-3 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-2.5">
+                    <span className="text-sm font-bold text-gray-200 truncate">{cs.name}</span>
+                    <select
+                      value={cs.station || 'Main Kitchen'}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setCategoryStations(prev => prev.map((row, i) => i === idx ? { ...row, station: val } : row));
+                      }}
+                      className="bg-[#1a1a1a] border border-white/10 text-cyan-300 text-xs font-bold rounded-lg px-3 py-1.5 outline-none focus:border-cyan-500/50"
+                    >
+                      <option value="Main Kitchen">Main Kitchen</option>
+                      <option value="Bar / Beverages">Bar / Beverages</option>
+                      <option value="Tandoor / Grill">Tandoor / Grill</option>
+                      <option value="Desserts / Bakery">Desserts / Bakery</option>
+                    </select>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end gap-3 border-t border-white/10 px-6 py-4">
+              <button onClick={() => setIsStationModalOpen(false)} className="px-5 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 rounded-xl font-medium text-sm transition-all cursor-pointer">Cancel</button>
+              <button onClick={saveCategoryStations} className="px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-amber-500 text-black font-black rounded-xl text-sm uppercase tracking-wider transition-all cursor-pointer">Save Routing</button>
             </div>
           </div>
         </div>

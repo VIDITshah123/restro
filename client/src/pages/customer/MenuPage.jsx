@@ -9,7 +9,7 @@ import { io } from 'socket.io-client';
 const MenuPage = () => {
   const { tableId } = useParams();
   const navigate = useNavigate();
-  const { tableNumber, setTable } = useSessionStore();
+  const { tableId: resolvedTableId, tableNumber, setTable } = useSessionStore();
   const { items: cartItems, addItem } = useCartStore();
 
   const [menu, setMenu] = useState([]);
@@ -67,24 +67,28 @@ const MenuPage = () => {
     setCustomQty(1);
   };
 
-  const handleBillRequest = async () => {
+  const activeTableIdForApi = resolvedTableId || tableId;
+
+  const refreshLiveOrderSummary = async (targetId = activeTableIdForApi) => {
+    if (!targetId) return;
     try {
-      const res = await api.get(`/billing/${tableId}`);
-      setBillAmount(res.data.data.grandTotal || 0);
-      setBillOrders(res.data.data.orders || []);
-      setShowBillPopup(true);
-      setBillRequested(false);
-    } catch (err) {
-      console.error(err);
-      setBillAmount(0);
-      setBillOrders([]);
-      setShowBillPopup(true);
+      const res = await api.get(`/billing/${targetId}`);
+      setBillAmount(res.data?.data?.grandTotal || 0);
+      setBillOrders(res.data?.data?.orders || []);
+    } catch {
+      // Non-blocking fallback
     }
+  };
+
+  const handleBillRequest = async () => {
+    await refreshLiveOrderSummary(activeTableIdForApi);
+    setShowBillPopup(true);
+    setBillRequested(false);
   };
 
   const submitBillRequest = async () => {
     try {
-      await api.post(`/billing/${tableId}/request`);
+      await api.post(`/billing/${activeTableIdForApi}/request`);
       setBillRequested(true);
       setTimeout(() => {
         setShowBillPopup(false);
@@ -98,11 +102,13 @@ const MenuPage = () => {
   useEffect(() => {
     const init = async () => {
       try {
+        let fetchedTargetId = tableId;
         try {
           const tableRes = await api.get(`/tables/${tableId}`);
           if (tableRes.data?.data?.table_number) {
             const t = tableRes.data.data;
             const effectiveId = t.primary_table_id || t.id;
+            fetchedTargetId = effectiveId;
             const displayLabel = t.primary_table_number
               ? `${t.table_number} (Merged → ${t.primary_table_number})`
               : t.table_number;
@@ -116,6 +122,7 @@ const MenuPage = () => {
             const allTables = await api.get('/tables');
             if (allTables.data?.data?.length > 0) {
               const firstT = allTables.data.data[0];
+              fetchedTargetId = firstT.id;
               setTable(firstT.id, firstT.table_number);
             } else {
               setTable(tableId, `Table ${tableId}`);
@@ -124,6 +131,8 @@ const MenuPage = () => {
             setTable(tableId, `Table ${tableId}`);
           }
         }
+
+        refreshLiveOrderSummary(fetchedTargetId);
 
         const menuRes = await api.get('/menu');
         setMenu(menuRes.data?.data || []);
@@ -157,12 +166,13 @@ const MenuPage = () => {
   const socketRef = useRef(null);
 
   useEffect(() => {
-    if (!tableId) return;
+    const roomTableId = activeTableIdForApi;
+    if (!roomTableId) return;
 
     const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
     const socket = io(`${SOCKET_URL}/customer`);
     socketRef.current = socket;
-    socket.emit('join:table', { tableId });
+    socket.emit('join:table', { tableId: roomTableId });
 
     socket.on('kot:statusUpdate', ({ orderId, newStatus }) => {
       setBillOrders(prev => prev.map(order =>
@@ -172,8 +182,22 @@ const MenuPage = () => {
       ));
     });
 
-    return () => socket.disconnect();
-  }, [tableId]);
+    socket.on('table:orderUpdated', () => {
+      refreshLiveOrderSummary(roomTableId);
+    });
+
+    socket.on('order:billed', () => {
+      setBillOrders([]);
+      setBillAmount(0);
+    });
+
+    const interval = setInterval(() => refreshLiveOrderSummary(roomTableId), 15000);
+
+    return () => {
+      clearInterval(interval);
+      socket.disconnect();
+    };
+  }, [activeTableIdForApi]);
 
   const callStaff = () => {
     if (!tableId) return;
@@ -289,12 +313,22 @@ const MenuPage = () => {
             Table {tableNumber || '...'}
           </p>
         </motion.div>
-        <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }} className="flex items-center gap-3">
+        <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }} className="flex items-center gap-2.5">
           <button
             onClick={handleBillRequest}
-            className="relative p-2.5 bg-white/5 rounded-full hover:bg-white/10 border border-white/10 transition-all text-gray-300 hover:text-amber-400"
+            className={`relative flex items-center gap-2 rounded-full border transition-all cursor-pointer ${
+              billOrders.length > 0
+                ? 'px-3.5 py-2 bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
+                : 'p-2.5 bg-white/5 border-white/10 text-gray-300 hover:bg-white/10 hover:text-amber-400'
+            }`}
+            title="View Table's Current Order & Running Total"
           >
-            <Receipt size={22} strokeWidth={1.5} />
+            <Receipt size={18} strokeWidth={1.75} className={billOrders.length > 0 ? 'text-amber-400' : ''} />
+            {billOrders.length > 0 && (
+              <span className="text-xs font-black tracking-wide">
+                Running Bill · ₹{billAmount}
+              </span>
+            )}
           </button>
           <button
             onClick={() => setShowReportModal(true)}
@@ -619,8 +653,8 @@ const MenuPage = () => {
                 <>
                   <div className="sticky top-0 bg-[#0f0f0f]/95 backdrop-blur-xl border-b border-white/10 px-6 py-5 flex justify-between items-center z-10">
                     <div>
-                      <h2 className="text-xl font-serif font-black tracking-wide text-gray-100">Your Bill</h2>
-                      <p className="text-amber-500 text-xs mt-1 uppercase tracking-widest font-bold">{tableNumber}</p>
+                      <h2 className="text-xl font-serif font-black tracking-wide text-gray-100">Your Table&apos;s Current Order</h2>
+                      <p className="text-amber-500 text-xs mt-1 uppercase tracking-widest font-bold">{tableNumber} · Live Running Total</p>
                     </div>
                     <button onClick={() => setShowBillPopup(false)} className="text-gray-500 hover:text-amber-500 bg-white/5 hover:bg-white/10 rounded-full p-2 transition-colors border border-transparent hover:border-amber-500/30">
                       <X size={20} />

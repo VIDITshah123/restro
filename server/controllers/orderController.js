@@ -2,6 +2,112 @@ const db = require('../db');
 const kotService = require('../services/kotService');
 const { resolveMergedGroup } = require('./tableController');
 
+const resolveItemStation = (menuItemId) => {
+  const row = db.prepare(`
+    SELECT COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), 'Main Kitchen') as station
+    FROM menu_items m
+    LEFT JOIN categories c ON m.category = c.name
+    WHERE m.id = ?
+  `).get(menuItemId);
+  return row ? row.station : 'Main Kitchen';
+};
+
+const createStationKots = ({ orderId, tableId, orderType, onlinePlatform, customerName, customerPhone, customerAddress, waiterId, itemIdStationPairs }) => {
+  const byStation = new Map();
+  for (const { orderItemId, station } of itemIdStationPairs) {
+    const st = station || 'Main Kitchen';
+    if (!byStation.has(st)) byStation.set(st, []);
+    byStation.get(st).push(orderItemId);
+  }
+
+  const insertKot = db.prepare(`
+    INSERT INTO kot (kot_number, order_id, table_id, status, station, order_type, online_platform, customer_name, customer_phone, customer_address, waiter_id)
+    VALUES (?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertKotItem = db.prepare('INSERT OR IGNORE INTO kot_items (kot_id, order_item_id) VALUES (?, ?)');
+
+  const createdKots = [];
+  for (const [station, oiIds] of byStation.entries()) {
+    const kotNumber = kotService.generateKotNumber();
+    const kotInfo = insertKot.run(
+      kotNumber, orderId, tableId, station, orderType || 'dine_in',
+      onlinePlatform || '', customerName || '', customerPhone || '', customerAddress || '', waiterId || null
+    );
+    const kotId = kotInfo.lastInsertRowid;
+    for (const oiId of oiIds) {
+      insertKotItem.run(kotId, oiId);
+    }
+    createdKots.push({ kotId, kotNumber, station, orderItemIds: oiIds });
+  }
+  return createdKots;
+};
+
+const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discountValue = 0, discountReason = '', couponCode = '', approvedBy = 'Admin', paymentMethod = 'Cash', sessionId }) => {
+  if (!orderIds || orderIds.length === 0) return { subtotal: 0, discountAmount: 0, grandTotal: 0 };
+
+  const ph = orderIds.map(() => '?').join(',');
+  const orders = db.prepare(`SELECT id, total_amount, subtotal_amount FROM orders WHERE id IN (${ph})`).all(...orderIds);
+  const grossSubtotal = orders.reduce((s, o) => s + (o.subtotal_amount > 0 ? o.subtotal_amount : o.total_amount), 0);
+
+  const parsedVal = Math.max(0, parseFloat(discountValue) || 0);
+  let totalDiscount = 0;
+  if (discountType === 'percent') {
+    totalDiscount = Math.min(grossSubtotal, parseFloat(((grossSubtotal * Math.min(100, parsedVal)) / 100).toFixed(2)));
+  } else if (discountType === 'flat') {
+    totalDiscount = Math.min(grossSubtotal, parseFloat(parsedVal.toFixed(2)));
+  } else if (discountType === 'comp') {
+    totalDiscount = parseFloat(grossSubtotal.toFixed(2));
+  }
+
+  let remainingDiscount = totalDiscount;
+  const updateStmt = db.prepare(`
+    UPDATE orders
+    SET status = 'billed',
+        updated_at = datetime('now'),
+        payment_method = ?,
+        session_id = COALESCE(session_id, ?),
+        subtotal_amount = ?,
+        discount_type = ?,
+        discount_value = ?,
+        discount_amount = ?,
+        discount_reason = ?,
+        discount_approved_by = ?,
+        coupon_code = ?,
+        total_amount = ?
+    WHERE id = ?
+  `);
+
+  orders.forEach((ord, idx) => {
+    const ordSubtotal = ord.subtotal_amount > 0 ? ord.subtotal_amount : ord.total_amount;
+    let ordDiscount = 0;
+    if (totalDiscount > 0 && grossSubtotal > 0) {
+      if (idx === orders.length - 1) {
+        ordDiscount = parseFloat(Math.min(ordSubtotal, remainingDiscount).toFixed(2));
+      } else {
+        ordDiscount = parseFloat(Math.min(ordSubtotal, (ordSubtotal / grossSubtotal) * totalDiscount).toFixed(2));
+        remainingDiscount = parseFloat((remainingDiscount - ordDiscount).toFixed(2));
+      }
+    }
+    const netTotal = Math.max(0, parseFloat((ordSubtotal - ordDiscount).toFixed(2)));
+    updateStmt.run(
+      paymentMethod || 'Cash',
+      sessionId,
+      ordSubtotal,
+      totalDiscount > 0 ? discountType : 'none',
+      totalDiscount > 0 ? parsedVal : 0,
+      ordDiscount,
+      totalDiscount > 0 ? discountReason.trim() : '',
+      totalDiscount > 0 ? approvedBy : '',
+      totalDiscount > 0 ? (couponCode || '').trim() : '',
+      netTotal,
+      ord.id
+    );
+  });
+
+  const grandTotal = Math.max(0, parseFloat((grossSubtotal - totalDiscount).toFixed(2)));
+  return { subtotal: parseFloat(grossSubtotal.toFixed(2)), discountAmount: totalDiscount, grandTotal };
+};
+
 const createOrder = (req, res) => {
   const {
     tableId,
@@ -55,10 +161,10 @@ const createOrder = (req, res) => {
 
     const insertOrder = db.prepare(`
       INSERT INTO orders (
-        table_id, total_amount, order_number, order_type,
+        table_id, total_amount, subtotal_amount, order_number, order_type,
         is_online, online_platform, customer_name, customer_phone,
         customer_address, session_id, source, waiter_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertOrderItem = db.prepare(`
@@ -66,17 +172,14 @@ const createOrder = (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?)
     `);
 
-    const insertKotItem = db.prepare(`
-      INSERT OR IGNORE INTO kot_items (kot_id, order_item_id) VALUES (?, ?)
-    `);
-
     const total_amount = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
     let orderId;
-    let kotId;
+    let createdKots = [];
     db.transaction(() => {
       const orderInfo = insertOrder.run(
         effectiveTableId,
+        total_amount,
         total_amount,
         orderNumber,
         orderType,
@@ -91,31 +194,35 @@ const createOrder = (req, res) => {
       );
       orderId = orderInfo.lastInsertRowid;
 
-      const orderItemIds = [];
+      const itemIdStationPairs = [];
       for (const item of items) {
+        const menuItemId = item.menuItemId || item.menu_item_id || item.id;
         const oi = insertOrderItem.run(
           orderId,
-          item.menuItemId || item.menu_item_id || item.id,
+          menuItemId,
           item.quantity,
           item.price,
           item.costPrice || item.cost_price || 0,
           item.specialNotes || item.special_notes || ''
         );
-        orderItemIds.push(oi.lastInsertRowid);
+        itemIdStationPairs.push({
+          orderItemId: oi.lastInsertRowid,
+          station: resolveItemStation(menuItemId)
+        });
       }
 
-      // Generate KOT
-      const kotNumber = kotService.generateKotNumber();
-      const kotInfo = db.prepare(`
-        INSERT INTO kot (kot_number, order_id, table_id, status, order_type, online_platform, customer_name, customer_phone, customer_address, waiter_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(kotNumber, orderId, effectiveTableId, 'received', orderType, onlinePlatform || '', customerName || '', customerPhone || '', customerAddress || '', effectiveWaiterId);
-      kotId = kotInfo.lastInsertRowid;
-
-      // Record order_items in kot_items
-      for (const oiId of orderItemIds) {
-        insertKotItem.run(kotId, oiId);
-      }
+      // Station-Based KOT Routing: create one KOT per kitchen/bar station
+      createdKots = createStationKots({
+        orderId,
+        tableId: effectiveTableId,
+        orderType,
+        onlinePlatform,
+        customerName,
+        customerPhone,
+        customerAddress,
+        waiterId: effectiveWaiterId,
+        itemIdStationPairs
+      });
 
       // Update table occupancy only for dine-in tables (sync entire merged group)
       if (orderType === 'dine_in' && effectiveTableId !== 9991 && effectiveTableId !== 9992) {
@@ -125,37 +232,56 @@ const createOrder = (req, res) => {
       }
     })();
 
-    // Fetch the complete KOT to emit
-    const kot = db.prepare('SELECT * FROM kot WHERE order_id = ?').get(orderId);
-    kot.items = db.prepare(`
-      SELECT oi.id, oi.quantity, oi.special_notes, oi.menu_item_id, m.name, m.is_veg 
-      FROM order_items oi 
-      JOIN menu_items m ON oi.menu_item_id = m.id 
-      WHERE oi.order_id = ? AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
-    `).all(orderId);
+    // Fetch each created station KOT and emit in real time
+    const emittedKots = [];
+    for (const ck of createdKots) {
+      const kot = db.prepare('SELECT * FROM kot WHERE id = ?').get(ck.kotId);
+      const ph = ck.orderItemIds.map(() => '?').join(',');
+      kot.items = db.prepare(`
+        SELECT oi.id, oi.quantity, oi.special_notes, oi.menu_item_id, m.name, m.is_veg
+        FROM order_items oi
+        JOIN menu_items m ON oi.menu_item_id = m.id
+        WHERE oi.id IN (${ph}) AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+      `).all(...ck.orderItemIds);
 
-    kot.table_number = effectiveTableNumber;
-    kot.tableNumber = effectiveTableNumber;
-    kot.order_type = orderType;
-    kot.is_online = isOnline ? 1 : 0;
-    kot.online_platform = onlinePlatform || '';
-    kot.customer_name = customerName;
-    kot.customer_phone = customerPhone;
-    kot.customer_address = customerAddress;
+      kot.table_number = effectiveTableNumber;
+      kot.tableNumber = effectiveTableNumber;
+      kot.order_type = orderType;
+      kot.is_online = isOnline ? 1 : 0;
+      kot.online_platform = onlinePlatform || '';
+      kot.customer_name = customerName;
+      kot.customer_phone = customerPhone;
+      kot.customer_address = customerAddress;
+      emittedKots.push(kot);
 
-    if (req.io) {
-      req.io.of('/kitchen').to('kitchen:global').emit('kot:new', kot);
-      req.io.of('/admin').to('admin:global').emit('kot:new', kot);
-      if (orderType === 'dine_in' && effectiveTableId !== 9991 && effectiveTableId !== 9992) {
-        const idsToHold = mergedGroupIds.length > 0 ? mergedGroupIds : [effectiveTableId];
-        for (const gid of idsToHold) {
-          req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'hold' });
-          req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'hold' });
-        }
+      if (req.io) {
+        req.io.of('/kitchen').to('kitchen:global').emit('kot:new', kot);
+        req.io.of('/admin').to('admin:global').emit('kot:new', kot);
       }
     }
 
-    res.json({ success: true, data: { orderId, orderNumber, sessionId, tableId: effectiveTableId, tableNumber: effectiveTableNumber } });
+    if (req.io && orderType === 'dine_in' && effectiveTableId !== 9991 && effectiveTableId !== 9992) {
+      const idsToHold = mergedGroupIds.length > 0 ? mergedGroupIds : [effectiveTableId];
+      for (const gid of idsToHold) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'hold' });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'hold' });
+        req.io.of('/customer').to(`table:${gid}`).emit('table:orderUpdated', { orderId, tableId: effectiveTableId });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        orderId,
+        orderNumber,
+        order_number: orderNumber,
+        kot_number: emittedKots.map(k => k.kot_number).join(', '),
+        sessionId,
+        tableId: effectiveTableId,
+        tableNumber: effectiveTableNumber,
+        kots: emittedKots.map(k => ({ id: k.id, kot_number: k.kot_number, station: k.station }))
+      }
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -456,14 +582,15 @@ const getBillingForTable = (req, res) => {
     `).all(...targetIds);
   }
 
-  // Attach items to each order
+  // Attach items and KOT numbers to each order
   for (const order of orders) {
     order.items = db.prepare(`
       SELECT oi.*, m.name, m.is_veg 
       FROM order_items oi 
       JOIN menu_items m ON oi.menu_item_id = m.id 
-      WHERE oi.order_id = ?
+      WHERE oi.order_id = ? AND COALESCE(oi.is_cancelled, 0) = 0
     `).all(order.id);
+    order.kot_numbers = db.prepare('SELECT kot_number FROM kot WHERE order_id = ? ORDER BY id ASC').all(order.id).map(k => k.kot_number);
   }
 
   const grandTotal = orders.reduce((sum, o) => sum + o.total_amount, 0);
@@ -473,7 +600,20 @@ const getBillingForTable = (req, res) => {
 // ── Billing: Bill the entire table / merged group ─────────────────────────────
 const generateTableBill = (req, res) => {
   const { tableId } = req.params;
-  const { payment_method } = req.body;
+  const {
+    payment_method,
+    discountType = 'none',
+    discountValue = 0,
+    discountReason = '',
+    couponCode = ''
+  } = req.body;
+
+  if (discountType !== 'none' && Number(discountValue) > 0 && (!discountReason || !discountReason.trim())) {
+    return res.status(400).json({ success: false, message: 'A reason is required when applying a discount or comp.' });
+  }
+  if (discountType === 'comp' && (!discountReason || !discountReason.trim())) {
+    return res.status(400).json({ success: false, message: 'A reason is required for Owner Comp.' });
+  }
 
   try {
     const parsedTableId = parseInt(tableId);
@@ -486,16 +626,25 @@ const generateTableBill = (req, res) => {
 
     const dateSlug = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
     const sessionId = `SESS-${primaryId}-${dateSlug}`;
+    const approvedBy = req.user?.email || req.user?.name || 'Admin';
+
+    let settleSummary = { subtotal: 0, discountAmount: 0, grandTotal: 0 };
 
     db.transaction(() => {
-      db.prepare(`
-        UPDATE orders 
-        SET status = 'billed',
-            updated_at = datetime('now'),
-            payment_method = ?,
-            session_id = COALESCE(session_id, ?)
-        WHERE table_id IN (${ph}) AND status != 'billed'
-      `).run(payment_method || 'Cash', sessionId, ...targetIds);
+      const pendingOrders = db.prepare(
+        `SELECT id FROM orders WHERE table_id IN (${ph}) AND status != 'billed'`
+      ).all(...targetIds);
+
+      settleSummary = applyDiscountsAndSettleOrders({
+        orderIds: pendingOrders.map(o => o.id),
+        discountType,
+        discountValue,
+        discountReason,
+        couponCode,
+        approvedBy,
+        paymentMethod: payment_method || 'Cash',
+        sessionId
+      });
 
       if (!isSystemChannel) {
         db.prepare(`UPDATE tables SET is_occupied = 0, status = 'free' WHERE id IN (${ph})`).run(...targetIds);
@@ -507,12 +656,13 @@ const generateTableBill = (req, res) => {
         for (const gid of targetIds) {
           req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'free' });
           req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'free' });
+          req.io.of('/customer').to(`table:${gid}`).emit('order:billed', { tableId: primaryId, sessionId });
         }
       }
       req.io.of('/admin').emit('order:billed', { tableId: primaryId, sessionId });
     }
 
-    res.json({ success: true, sessionId });
+    res.json({ success: true, sessionId, ...settleSummary });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -521,7 +671,20 @@ const generateTableBill = (req, res) => {
 // ── Billing: Bill a single order (useful for Takeaway & Home Delivery) ─────────
 const billSingleOrder = (req, res) => {
   const { id } = req.params;
-  const { payment_method } = req.body;
+  const {
+    payment_method,
+    discountType = 'none',
+    discountValue = 0,
+    discountReason = '',
+    couponCode = ''
+  } = req.body;
+
+  if (discountType !== 'none' && Number(discountValue) > 0 && (!discountReason || !discountReason.trim())) {
+    return res.status(400).json({ success: false, message: 'A reason is required when applying a discount or comp.' });
+  }
+  if (discountType === 'comp' && (!discountReason || !discountReason.trim())) {
+    return res.status(400).json({ success: false, message: 'A reason is required for Owner Comp.' });
+  }
 
   try {
     const order = db.prepare('SELECT id, table_id, order_type, session_id FROM orders WHERE id = ?').get(id);
@@ -529,18 +692,22 @@ const billSingleOrder = (req, res) => {
 
     const dateSlug = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
     const sessionId = order.session_id || `SESS-${order.order_type.toUpperCase()}-${dateSlug}`;
+    const approvedBy = req.user?.email || req.user?.name || 'Admin';
+
+    let settleSummary = { subtotal: 0, discountAmount: 0, grandTotal: 0 };
 
     db.transaction(() => {
-      db.prepare(`
-        UPDATE orders
-        SET status = 'billed',
-            updated_at = datetime('now'),
-            payment_method = ?,
-            session_id = ?
-        WHERE id = ?
-      `).run(payment_method || 'Cash', sessionId, id);
+      settleSummary = applyDiscountsAndSettleOrders({
+        orderIds: [order.id],
+        discountType,
+        discountValue,
+        discountReason,
+        couponCode,
+        approvedBy,
+        paymentMethod: payment_method || 'Cash',
+        sessionId
+      });
 
-      let freedIds = [];
       if (order.order_type === 'dine_in' && order.table_id !== 9991 && order.table_id !== 9992) {
         const { groupIds } = resolveMergedGroup(order.table_id);
         const ids = groupIds.length > 0 ? groupIds : [order.table_id];
@@ -548,7 +715,6 @@ const billSingleOrder = (req, res) => {
         const remaining = db.prepare(`SELECT count(*) as count FROM orders WHERE table_id IN (${ph}) AND status != 'billed'`).get(...ids);
         if (remaining.count === 0) {
           db.prepare(`UPDATE tables SET is_occupied = 0, status = 'free' WHERE id IN (${ph})`).run(...ids);
-          freedIds = ids;
         }
       }
     })();
@@ -564,12 +730,13 @@ const billSingleOrder = (req, res) => {
           for (const gid of ids) {
             req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'free' });
             req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'free' });
+            req.io.of('/customer').to(`table:${gid}`).emit('order:billed', { orderId: id, sessionId });
           }
         }
       }
     }
 
-    res.json({ success: true, sessionId });
+    res.json({ success: true, sessionId, ...settleSummary });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -713,64 +880,81 @@ const addItemsToOrder = (req, res) => {
       INSERT INTO order_items (order_id, menu_item_id, quantity, price, cost_price, special_notes)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
-    const insertKotItem = db.prepare(`
-      INSERT OR IGNORE INTO kot_items (kot_id, order_item_id) VALUES (?, ?)
-    `);
 
     const addedAmount = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
-    let kotId;
-    let kotNumber;
+    let createdKots = [];
     const newOrderItemIds = [];
 
     db.transaction(() => {
+      const itemIdStationPairs = [];
       // Insert new order items
       for (const item of items) {
+        const menuItemId = item.menuItemId || item.menu_item_id;
         const oi = insertOrderItem.run(
           id,
-          item.menuItemId || item.menu_item_id,
+          menuItemId,
           item.quantity,
           item.price,
           item.costPrice || item.cost_price || 0,
           item.specialNotes || item.special_notes || ''
         );
         newOrderItemIds.push(oi.lastInsertRowid);
+        itemIdStationPairs.push({
+          orderItemId: oi.lastInsertRowid,
+          station: resolveItemStation(menuItemId)
+        });
       }
 
-      // Update order total
-      db.prepare("UPDATE orders SET total_amount = total_amount + ?, updated_at = datetime('now') WHERE id = ?").run(addedAmount, id);
+      // Update order total & subtotal
+      db.prepare("UPDATE orders SET total_amount = total_amount + ?, subtotal_amount = COALESCE(NULLIF(subtotal_amount, 0), total_amount) + ?, updated_at = datetime('now') WHERE id = ?")
+        .run(addedAmount, addedAmount, id);
 
-      // Create a new KOT for only the new items
-      kotNumber = kotService.generateKotNumber();
-      const kotInfo = db.prepare(`
-        INSERT INTO kot (kot_number, order_id, table_id, status, order_type, online_platform, customer_name, customer_phone, customer_address)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(kotNumber, id, order.table_id, 'received', order.order_type, order.online_platform || '', order.customer_name || '', order.customer_phone || '', order.customer_address || '');
-      kotId = kotInfo.lastInsertRowid;
-
-      // Record only new items in kot_items
-      for (const oiId of newOrderItemIds) {
-        insertKotItem.run(kotId, oiId);
-      }
+      // Station-Based KOT Routing for incremental items
+      createdKots = createStationKots({
+        orderId: id,
+        tableId: order.table_id,
+        orderType: order.order_type,
+        onlinePlatform: order.online_platform,
+        customerName: order.customer_name,
+        customerPhone: order.customer_phone,
+        customerAddress: order.customer_address,
+        waiterId: order.waiter_id,
+        itemIdStationPairs
+      });
     })();
 
-    // Fetch the new KOT to emit
-    const kot = db.prepare('SELECT * FROM kot WHERE id = ?').get(kotId);
-    kot.items = db.prepare(`
-      SELECT oi.id, oi.quantity, oi.special_notes, oi.menu_item_id, m.name, m.is_veg
-      FROM order_items oi
-      JOIN menu_items m ON oi.menu_item_id = m.id
-      WHERE oi.id IN (${newOrderItemIds.map(() => '?').join(',')})
-    `).all(...newOrderItemIds);
-    kot.table_number = order.table_number;
-    kot.tableNumber = order.table_number;
+    const emittedKots = [];
+    for (const ck of createdKots) {
+      const kot = db.prepare('SELECT * FROM kot WHERE id = ?').get(ck.kotId);
+      kot.items = db.prepare(`
+        SELECT oi.id, oi.quantity, oi.special_notes, oi.menu_item_id, m.name, m.is_veg
+        FROM order_items oi
+        JOIN menu_items m ON oi.menu_item_id = m.id
+        WHERE oi.id IN (${ck.orderItemIds.map(() => '?').join(',')})
+      `).all(...ck.orderItemIds);
+      kot.table_number = order.table_number;
+      kot.tableNumber = order.table_number;
+      emittedKots.push(kot);
 
-    if (req.io) {
-      req.io.of('/kitchen').to('kitchen:global').emit('kot:new', kot);
-      req.io.of('/admin').to('admin:global').emit('kot:new', kot);
+      if (req.io) {
+        req.io.of('/kitchen').to('kitchen:global').emit('kot:new', kot);
+        req.io.of('/admin').to('admin:global').emit('kot:new', kot);
+      }
     }
 
-    res.json({ success: true, data: { kotId, kotNumber } });
+    if (req.io && order.table_id) {
+      req.io.of('/customer').to(`table:${order.table_id}`).emit('table:orderUpdated', { orderId: id, tableId: order.table_id });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        kotId: emittedKots[0]?.id,
+        kotNumber: emittedKots.map(k => k.kot_number).join(', '),
+        kots: emittedKots.map(k => ({ id: k.id, kot_number: k.kot_number, station: k.station }))
+      }
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -881,6 +1065,64 @@ const getCancellationLog = (req, res) => {
   }
 };
 
+// ── Complimentary Item Toggle (Admin/Manager Controlled) ──────────────────────
+const toggleComplimentaryItem = (req, res) => {
+  const { id } = req.params;
+  const { isComplimentary, reason = '' } = req.body;
+  const markComp = Boolean(isComplimentary);
+
+  if (markComp && (!reason || !reason.trim())) {
+    return res.status(400).json({ success: false, message: 'A mandatory reason is required to mark an item complimentary.' });
+  }
+
+  try {
+    const oi = db.prepare('SELECT * FROM order_items WHERE id = ?').get(id);
+    if (!oi) return res.status(404).json({ success: false, message: 'Order item not found.' });
+    if (oi.is_cancelled) return res.status(409).json({ success: false, message: 'Cannot modify a cancelled item.' });
+
+    const approvedBy = req.user?.email || req.user?.name || 'Admin';
+
+    db.transaction(() => {
+      if (markComp) {
+        const origPrice = oi.original_price != null ? oi.original_price : oi.price;
+        db.prepare(`
+          UPDATE order_items
+          SET is_complimentary = 1,
+              original_price = ?,
+              price = 0,
+              comp_reason = ?,
+              comp_approved_by = ?
+          WHERE id = ?
+        `).run(origPrice, reason.trim(), approvedBy, id);
+      } else {
+        const restoredPrice = oi.original_price != null ? oi.original_price : oi.price;
+        db.prepare(`
+          UPDATE order_items
+          SET is_complimentary = 0,
+              price = ?,
+              comp_reason = '',
+              comp_approved_by = ''
+          WHERE id = ?
+        `).run(restoredPrice, id);
+      }
+
+      // Recalculate order total & subtotal
+      const sumRow = db.prepare(`
+        SELECT COALESCE(SUM(price * quantity), 0) as new_total
+        FROM order_items
+        WHERE order_id = ? AND COALESCE(is_cancelled, 0) = 0
+      `).get(oi.order_id);
+
+      db.prepare("UPDATE orders SET total_amount = ?, subtotal_amount = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(sumRow.new_total, sumRow.new_total, oi.order_id);
+    })();
+
+    res.json({ success: true, message: markComp ? 'Item marked complimentary.' : 'Complimentary status reverted.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 module.exports = {
   createOrder,
   getOrders,
@@ -898,5 +1140,6 @@ module.exports = {
   clearKotHistory,
   addItemsToOrder,
   cancelOrderItem,
+  toggleComplimentaryItem,
   getCancellationLog,
 };

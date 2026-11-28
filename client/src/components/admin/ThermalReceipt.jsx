@@ -4,6 +4,8 @@ const ThermalReceipt = ({
   tableNumber,
   orders = [],
   grandTotal: _grandTotal = 0,
+  discountAmount = 0,
+  discountReason = '',
   paymentMethod = 'Cash',
   waiterName,
   orderType,
@@ -14,7 +16,6 @@ const ThermalReceipt = ({
 }) => {
     if (!orders || orders.length === 0) return null;
 
-    // Derive order type & platform from first order if not passed directly
     const firstOrder = orders[0] || {};
     const effectiveOrderType = orderType || firstOrder.order_type || 'dine_in';
     const effectiveOnlinePlatform = onlinePlatform || firstOrder.online_platform || '';
@@ -26,11 +27,10 @@ const ThermalReceipt = ({
     if (effectiveOrderType === 'takeaway') effectiveTableLabel = 'Takeaway';
     if (effectiveOrderType === 'delivery') effectiveTableLabel = 'Free Home Delivery';
 
-    // Group items by name and variant so they are shown consolidated, which is standard for thermal receipts!
     const consolidatedItems = {};
     orders.forEach(order => {
       order.items?.forEach(item => {
-        const key = `${item.name}-${item.special_notes || ''}`;
+        const key = `${item.name}-${item.special_notes || ''}-${item.is_complimentary ? 'comp' : 'paid'}`;
         if (consolidatedItems[key]) {
           consolidatedItems[key].quantity += item.quantity;
         } else {
@@ -39,7 +39,8 @@ const ThermalReceipt = ({
             special_notes: item.special_notes,
             price: item.price,
             quantity: item.quantity,
-            is_veg: item.is_veg
+            is_veg: item.is_veg,
+            is_complimentary: item.is_complimentary
           };
         }
       });
@@ -47,14 +48,15 @@ const ThermalReceipt = ({
 
     const itemsList = Object.values(consolidatedItems);
     const subtotal = itemsList.reduce((acc, item) => acc + (item.price * item.quantity), 0);
-    const cgst = parseFloat((subtotal * 0.025).toFixed(2)); // 2.5% CGST
-    const sgst = parseFloat((subtotal * 0.025).toFixed(2)); // 2.5% SGST
-    const serviceCharge = (subtotal > 0 && effectiveOrderType === 'dine_in') ? 10.00 : 0.00;
-    const calculatedGrandTotal = subtotal + cgst + sgst + serviceCharge;
+    const effectiveDiscount = Math.min(subtotal, parseFloat(discountAmount) || 0);
+    const netSubtotal = Math.max(0, subtotal - effectiveDiscount);
+    const cgst = parseFloat((netSubtotal * 0.025).toFixed(2));
+    const sgst = parseFloat((netSubtotal * 0.025).toFixed(2));
+    const serviceCharge = (netSubtotal > 0 && effectiveOrderType === 'dine_in') ? 10.00 : 0.00;
+    const calculatedGrandTotal = netSubtotal + cgst + sgst + serviceCharge;
 
     const receiptDate = orders[0]?.placed_at ? toISTFull(orders[0].placed_at) : toISTFull(new Date().toISOString());
 
-    // Simple clean mock QR code SVG (simulated feedback/website QR)
     const mockQrCode = (
       <svg className="w-20 h-20 mx-auto opacity-80 text-black" viewBox="0 0 100 100" fill="currentColor">
         <path d="M0 0h30v30H0zm10 10h10v10H10zm60-10h30v30H70zm10 10h10v10H80zM0 70h30v30H0zm10 10h10v10H10zm60 10V70h10v10h10v10zm20-20h10v10H90zm-10-10H70v10h10zm0 10h10v10H80z" />
@@ -64,7 +66,6 @@ const ThermalReceipt = ({
 
     return (
       <div id="print-receipt-area" className="font-mono text-black bg-white p-6 max-w-[80mm] mx-auto text-xs leading-normal">
-        {/* Header */}
         <div className="text-center mb-4">
           <h1 className="text-lg font-bold tracking-wider uppercase">Yummy Bites</h1>
           <p className="text-[10px] text-gray-700">123 Gourmet Boulevard, Tech City</p>
@@ -73,7 +74,6 @@ const ThermalReceipt = ({
           <h2 className="text-sm font-bold tracking-tight">TAX INVOICE</h2>
         </div>
 
-        {/* Meta Info */}
         <div className="space-y-1 mb-3">
           <div className="flex justify-between">
             <span>Order Channel:</span>
@@ -125,7 +125,6 @@ const ThermalReceipt = ({
 
         <p className="my-2 border-b border-dashed border-black"></p>
 
-        {/* Items Table */}
         <div className="space-y-2 mb-3">
           <div className="flex justify-between font-bold">
             <span className="w-1/2">Item Description</span>
@@ -136,9 +135,13 @@ const ThermalReceipt = ({
           {itemsList.map((item, idx) => (
             <div key={idx} className="space-y-0.5">
               <div className="flex justify-between">
-                <span className="w-1/2 truncate">{item.name}</span>
+                <span className="w-1/2 truncate">
+                  {item.name} {item.is_complimentary ? '(COMP)' : ''}
+                </span>
                 <span className="w-1/6 text-center text-gray-800">x{item.quantity}</span>
-                <span className="w-1/3 text-right">₹{(item.price * item.quantity).toFixed(2)}</span>
+                <span className="w-1/3 text-right">
+                  {item.is_complimentary ? '₹0.00' : `₹${(item.price * item.quantity).toFixed(2)}`}
+                </span>
               </div>
               {item.special_notes && (
                 <div className="text-[9px] text-gray-700 italic pl-2">
@@ -151,12 +154,17 @@ const ThermalReceipt = ({
 
         <p className="my-2 border-b border-dashed border-black"></p>
 
-        {/* Totals */}
         <div className="space-y-1 mb-4">
           <div className="flex justify-between">
             <span>Subtotal:</span>
             <span>₹{subtotal.toFixed(2)}</span>
           </div>
+          {effectiveDiscount > 0 && (
+            <div className="flex justify-between text-[10px] font-bold">
+              <span>Discount{discountReason ? ` (${discountReason})` : ''}:</span>
+              <span>-₹{effectiveDiscount.toFixed(2)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-[10px] text-gray-700">
             <span>CGST (2.5%):</span>
             <span>₹{cgst.toFixed(2)}</span>
@@ -180,7 +188,6 @@ const ThermalReceipt = ({
 
         <p className="my-2 border-b border-dashed border-black"></p>
 
-        {/* Footer / QR */}
         <div className="text-center space-y-2 mt-4">
           <p className="font-bold">Thank you for ordering with us!</p>
           <p className="text-[9px] text-gray-700">Scan QR to share your experience</p>
@@ -193,4 +200,4 @@ const ThermalReceipt = ({
     );
   };
 
-  export default ThermalReceipt;
+export default ThermalReceipt;

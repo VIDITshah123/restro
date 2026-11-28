@@ -1,36 +1,27 @@
 const db = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const { JWT_SECRET, verifyGoogleIdToken } = require('../config/security');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
-
-// Helper to decode / extract email from Google credential token or raw email
-const parseGoogleCredential = (credential, email) => {
-  if (email && typeof email === 'string' && email.includes('@')) {
-    return email.trim().toLowerCase();
+const isPinUnique = async (cleanPin, excludeWaiterId = null) => {
+  const admins = db.prepare("SELECT id, pin_hash FROM admins WHERE pin_hash IS NOT NULL AND pin_hash != ''").all();
+  for (const a of admins) {
+    if (await bcrypt.compare(cleanPin, a.pin_hash)) return false;
   }
-  if (credential && typeof credential === 'string') {
-    try {
-      // Decode JWT payload (part 1)
-      const parts = credential.split('.');
-      if (parts.length === 3) {
-        const payloadJson = Buffer.from(parts[1], 'base64').toString('utf8');
-        const parsed = JSON.parse(payloadJson);
-        if (parsed.email) {
-          return parsed.email.trim().toLowerCase();
-        }
-      }
-    } catch (e) {
-      console.warn('Could not parse Google credential JWT:', e.message);
-    }
+  const waiters = excludeWaiterId
+    ? db.prepare("SELECT id, pin_hash FROM waiters WHERE pin_hash IS NOT NULL AND pin_hash != '' AND id != ?").all(excludeWaiterId)
+    : db.prepare("SELECT id, pin_hash FROM waiters WHERE pin_hash IS NOT NULL AND pin_hash != ''").all();
+  for (const w of waiters) {
+    if (await bcrypt.compare(cleanPin, w.pin_hash)) return false;
   }
-  return null;
+  return true;
 };
 
 // ── Admin: List all waiters ──────────────────────────────────────────────────
 const getWaiters = (req, res) => {
   const waiters = db.prepare(`
     SELECT id, name, userid, email, is_active,
+           CASE WHEN pin_hash IS NOT NULL AND pin_hash != '' THEN 1 ELSE 0 END as has_pin,
            COALESCE(can_place_order, 1) as can_place_order,
            COALESCE(can_cancel_order, 0) as can_cancel_order,
            COALESCE(can_place_online_order, 0) as can_place_online_order,
@@ -49,6 +40,7 @@ const createWaiter = async (req, res) => {
     email,
     userid,
     password,
+    pin,
     can_place_order = 1,
     can_cancel_order = 0,
     can_place_online_order = 0,
@@ -57,6 +49,18 @@ const createWaiter = async (req, res) => {
 
   if (!name || !name.trim()) {
     return res.status(400).json({ success: false, message: 'Waiter name is required' });
+  }
+
+  let pinHash = '';
+  if (pin !== undefined && String(pin).trim() !== '') {
+    const cleanPin = String(pin).trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({ success: false, message: 'Quick-switch PIN must be exactly 4 digits.' });
+    }
+    if (!(await isPinUnique(cleanPin))) {
+      return res.status(409).json({ success: false, message: 'This 4-digit PIN is already assigned to another staff member.' });
+    }
+    pinHash = await bcrypt.hash(cleanPin, 10);
   }
 
   // Admin provides email id for Google Auth
@@ -68,21 +72,22 @@ const createWaiter = async (req, res) => {
     const hash = await bcrypt.hash(passToHash, 10);
     const info = db.prepare(`
       INSERT INTO waiters (
-        name, userid, email, password_hash, is_active,
+        name, userid, email, password_hash, pin_hash, is_active,
         can_place_order, can_cancel_order, can_place_online_order, can_place_takeaway_delivery
-      ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
     `).run(
       name.trim(),
       effectiveUserId,
       effectiveEmail,
       hash,
+      pinHash,
       can_place_order ? 1 : 0,
       can_cancel_order ? 1 : 0,
       can_place_online_order ? 1 : 0,
       can_place_takeaway_delivery ? 1 : 0
     );
 
-    const created = db.prepare('SELECT * FROM waiters WHERE id = ?').get(info.lastInsertRowid);
+    const created = db.prepare('SELECT id, name, userid, email, is_active, can_place_order, can_cancel_order, can_place_online_order, can_place_takeaway_delivery, created_at FROM waiters WHERE id = ?').get(info.lastInsertRowid);
     res.json({ success: true, data: created });
   } catch (e) {
     if (e.message.includes('UNIQUE')) {
@@ -100,6 +105,7 @@ const updateWaiter = async (req, res) => {
     email,
     userid,
     password,
+    pin,
     is_active,
     can_place_order,
     can_cancel_order,
@@ -109,6 +115,18 @@ const updateWaiter = async (req, res) => {
 
   const waiter = db.prepare('SELECT * FROM waiters WHERE id = ?').get(id);
   if (!waiter) return res.status(404).json({ success: false, message: 'Waiter not found' });
+
+  let newPinHash = waiter.pin_hash || '';
+  if (pin !== undefined && String(pin).trim() !== '') {
+    const cleanPin = String(pin).trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({ success: false, message: 'Quick-switch PIN must be exactly 4 digits.' });
+    }
+    if (!(await isPinUnique(cleanPin, waiter.id))) {
+      return res.status(409).json({ success: false, message: 'This 4-digit PIN is already assigned to another staff member.' });
+    }
+    newPinHash = await bcrypt.hash(cleanPin, 10);
+  }
 
   const newName = name !== undefined ? name.trim() : waiter.name;
   const newEmail = email !== undefined ? (email ? email.trim().toLowerCase() : null) : waiter.email;
@@ -123,11 +141,11 @@ const updateWaiter = async (req, res) => {
   try {
     db.prepare(`
       UPDATE waiters 
-      SET name=?, userid=?, email=?, password_hash=?, is_active=?,
+      SET name=?, userid=?, email=?, password_hash=?, pin_hash=?, is_active=?,
           can_place_order=?, can_cancel_order=?, can_place_online_order=?, can_place_takeaway_delivery=?
       WHERE id=?
     `).run(
-      newName, newUserid, newEmail, newHash, newActive,
+      newName, newUserid, newEmail, newHash, newPinHash, newActive,
       newCanPlaceOrder, newCanCancelOrder, newCanPlaceOnline, newCanPlaceTakeaway,
       id
     );
@@ -152,55 +170,58 @@ const deleteWaiter = (req, res) => {
   }
 };
 
-// ── Waiter: Google OAuth Login (Task 8 & 9) ──────────────────────────────────
+// ── Waiter: Google OAuth Login (Strictly verified ID token server-side) ──────
 const googleWaiterLogin = async (req, res) => {
-  const { credential, email } = req.body;
-  const targetEmail = parseGoogleCredential(credential, email);
+  const { credential } = req.body;
+  try {
+    const { email: targetEmail } = await verifyGoogleIdToken(credential);
 
-  if (!targetEmail) {
-    return res.status(400).json({ success: false, message: 'Valid Google email is required.' });
-  }
+    const waiter = db.prepare('SELECT * FROM waiters WHERE LOWER(email) = LOWER(?)').get(targetEmail);
 
-  const waiter = db.prepare('SELECT * FROM waiters WHERE LOWER(email) = LOWER(?)').get(targetEmail);
-
-  if (!waiter) {
-    return res.status(403).json({
-      success: false,
-      message: `Access denied. Email "${targetEmail}" is not registered by the Admin for Waiter access.`
-    });
-  }
-
-  if (!waiter.is_active) {
-    return res.status(403).json({
-      success: false,
-      message: 'Your waiter account has been deactivated by the Admin.'
-    });
-  }
-
-  const permissions = {
-    can_place_order: Boolean(waiter.can_place_order !== 0),
-    can_cancel_order: Boolean(waiter.can_cancel_order),
-    can_place_online_order: Boolean(waiter.can_place_online_order),
-    can_place_takeaway_delivery: Boolean(waiter.can_place_takeaway_delivery)
-  };
-
-  const token = jwt.sign(
-    { id: waiter.id, role: 'waiter', name: waiter.name, email: waiter.email, permissions },
-    JWT_SECRET,
-    { expiresIn: '12h' }
-  );
-
-  res.json({
-    success: true,
-    data: {
-      token,
-      role: 'waiter',
-      name: waiter.name,
-      email: waiter.email,
-      waiterId: waiter.id,
-      permissions
+    if (!waiter) {
+      return res.status(403).json({
+        success: false,
+        message: `Access denied. Email "${targetEmail}" is not registered by the Admin for Waiter access.`
+      });
     }
-  });
+
+    if (!waiter.is_active) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your waiter account has been deactivated by the Admin.'
+      });
+    }
+
+    const permissions = {
+      can_place_order: Boolean(waiter.can_place_order !== 0),
+      can_cancel_order: Boolean(waiter.can_cancel_order),
+      can_place_online_order: Boolean(waiter.can_place_online_order),
+      can_place_takeaway_delivery: Boolean(waiter.can_place_takeaway_delivery)
+    };
+
+    const token = jwt.sign(
+      { id: waiter.id, role: 'waiter', name: waiter.name, email: waiter.email, permissions },
+      JWT_SECRET,
+      { expiresIn: '12h' }
+    );
+
+    res.json({
+      success: true,
+      data: {
+        token,
+        role: 'waiter',
+        name: waiter.name,
+        email: waiter.email,
+        waiterId: waiter.id,
+        permissions
+      }
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 401).json({
+      success: false,
+      message: err.message || 'Google authentication failed.'
+    });
+  }
 };
 
 // ── Waiter: Legacy ID/Password Login ─────────────────────────────────────────

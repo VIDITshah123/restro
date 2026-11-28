@@ -5,11 +5,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LogOut, Bell, CheckCircle2, UtensilsCrossed, TableProperties, RefreshCw,
   Utensils, Users, Check, Receipt, Printer, X, Ban, ShoppingBag, Bike, Eye,
-  Clock, ShieldAlert, Sparkles, Volume2
+  Clock, ShieldAlert, Sparkles, Volume2, KeyRound
 } from 'lucide-react';
 import api from '../../api';
 import { useAuthStore } from '../../store';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
+import PinSwitchModal from '../../components/common/PinSwitchModal';
 
 // Avatar color by name initial
 const AVATAR_COLORS = [
@@ -80,6 +81,7 @@ const WaiterDashboard = () => {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [printBill, setPrintBill] = useState(false);
   const [billingSubmitting, setBillingSubmitting] = useState(false);
+  const [showPinSwitch, setShowPinSwitch] = useState(false);
 
   const { token, name, email, permissions = {}, waiterId, logout } = useAuthStore();
   const navigate = useNavigate();
@@ -423,6 +425,14 @@ const WaiterDashboard = () => {
                 <span className="text-[10px] text-gray-500 font-mono truncate max-w-[120px] block">{email}</span>
               </div>
             </div>
+
+            <button
+              onClick={() => setShowPinSwitch(true)}
+              className="flex items-center gap-1.5 text-xs font-bold text-amber-400 border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+              title="Switch Shift with 4-Digit PIN"
+            >
+              <KeyRound size={13} /> <span className="hidden md:inline">Switch</span>
+            </button>
 
             <button
               onClick={handleLogout}
@@ -891,6 +901,7 @@ const WaiterDashboard = () => {
         )}
       </AnimatePresence>
 
+      <PinSwitchModal isOpen={showPinSwitch} onClose={() => setShowPinSwitch(false)} />
     </div>
   );
 };
