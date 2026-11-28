@@ -139,16 +139,19 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
         api.get('/menu'),
         api.get('/menu/categories')
       ]);
-      setTables(tablesRes.data.data || []);
+      const fetchedTables = tablesRes.data.data || [];
+      setTables(fetchedTables);
       setMenuItems(menuRes.data.data || []);
       setCategories(catRes.data.data || []);
 
       if (preselectedTableId) {
-        setSelectedTableId(preselectedTableId);
+        const pre = fetchedTables.find(t => String(t.id) === String(preselectedTableId));
+        setSelectedTableId(pre?.merged_with_id ? pre.merged_with_id : preselectedTableId);
       } else {
-        const firstFree = (tablesRes.data.data || []).find(t => t.status === 'free' || !t.is_occupied);
+        const primaryTables = fetchedTables.filter(t => !t.merged_with_id);
+        const firstFree = primaryTables.find(t => t.status === 'free' || !t.is_occupied);
         if (firstFree) setSelectedTableId(firstFree.id);
-        else if (tablesRes.data.data?.length > 0) setSelectedTableId(tablesRes.data.data[0].id);
+        else if (primaryTables.length > 0) setSelectedTableId(primaryTables[0].id);
       }
     } catch (err) {
       console.error('Failed to load menu or tables:', err);
@@ -614,11 +617,17 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                             onChange={e => setSelectedTableId(e.target.value)}
                             className="w-full bg-[#161616] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-gray-200 outline-none focus:border-amber-500/50"
                           >
-                            {tables.map(t => (
-                              <option key={t.id} value={t.id}>
-                                {t.table_number} ({t.status || 'free'})
-                              </option>
-                            ))}
+                            {tables.filter(t => !t.merged_with_id).map(t => {
+                              const mergedChildren = tables.filter(c => c.merged_with_id === t.id);
+                              const mergedLabel = mergedChildren.length > 0
+                                ? ` [+ ${mergedChildren.map(c => c.table_number).join(', ')}]`
+                                : '';
+                              return (
+                                <option key={t.id} value={t.id}>
+                                  {t.table_number}{mergedLabel} ({t.status || 'free'})
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       )}

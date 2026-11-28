@@ -13,6 +13,38 @@ const slugify = (text) => {
     .replace(/-+$/, '');
 };
 
+/**
+ * Resolves the root primary table ID and all active table IDs in a merged group.
+ * Always follows merged_with_id links up to the primary table (cycle-safe).
+ */
+const resolveMergedGroup = (tableId) => {
+  const parsedId = parseInt(tableId);
+  if (!parsedId || Number.isNaN(parsedId)) {
+    return { primaryId: parsedId, primaryTable: null, groupIds: [] };
+  }
+
+  let current = db.prepare('SELECT * FROM tables WHERE id = ?').get(parsedId);
+  if (!current) {
+    return { primaryId: parsedId, primaryTable: null, groupIds: [parsedId] };
+  }
+
+  const visited = new Set([current.id]);
+  while (current.merged_with_id && !visited.has(current.merged_with_id)) {
+    const parent = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(current.merged_with_id);
+    if (!parent) break;
+    visited.add(parent.id);
+    current = parent;
+  }
+
+  const primaryId = current.id;
+  const members = db.prepare(
+    'SELECT id FROM tables WHERE (id = ? OR merged_with_id = ?) AND COALESCE(is_deleted, 0) = 0'
+  ).all(primaryId, primaryId);
+
+  const groupIds = members.length > 0 ? members.map(m => m.id) : [primaryId];
+  return { primaryId, primaryTable: current, groupIds };
+};
+
 // ── Table Groups ──────────────────────────────────────────────────────────────
 
 const getTableGroups = (req, res) => {
@@ -74,6 +106,14 @@ const getTableById = (req, res) => {
 
   if (!table) {
     return res.status(404).json({ success: false, message: 'Table not found' });
+  }
+
+  if (table.merged_with_id) {
+    const { primaryId, primaryTable } = resolveMergedGroup(table.id);
+    if (primaryTable && primaryId !== table.id) {
+      table.primary_table_id = primaryId;
+      table.primary_table_number = primaryTable.table_number;
+    }
   }
   res.json({ success: true, data: table });
 };
@@ -199,22 +239,29 @@ const updateTableStatus = (req, res) => {
   }
 
   try {
-    const table = db.prepare('SELECT id, status FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parsedId);
+    const table = db.prepare('SELECT id, status, merged_with_id FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parsedId);
     if (!table) return res.status(404).json({ success: false, message: 'Table not found.' });
-    if (table.status === 'hold') {
-      return res.status(409).json({ success: false, message: 'Table has an active order. Bill the table first before changing status.' });
+
+    const { primaryId, groupIds } = resolveMergedGroup(parsedId);
+    const placeholders = groupIds.map(() => '?').join(',');
+    const groupRows = db.prepare(`SELECT id, status FROM tables WHERE id IN (${placeholders})`).all(...groupIds);
+
+    if (groupRows.some(t => t.status === 'hold')) {
+      return res.status(409).json({ success: false, message: 'Table group has an active order. Bill the primary table first before changing status.' });
     }
 
     const isOccupied = status !== 'free' ? 1 : 0;
-    db.prepare("UPDATE tables SET status = ?, is_occupied = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(status, isOccupied, parsedId);
+    db.prepare(`UPDATE tables SET status = ?, is_occupied = ?, updated_at = datetime('now') WHERE id IN (${placeholders})`)
+      .run(status, isOccupied, ...groupIds);
 
     if (req.io) {
-      req.io.of('/admin').emit('table:statusChanged', { tableId: parsedId, status });
-      req.io.of('/waiter').emit('table:statusChanged', { tableId: parsedId, status });
+      for (const gid of groupIds) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status });
+      }
     }
 
-    res.json({ success: true, data: { tableId: parsedId, status } });
+    res.json({ success: true, data: { tableId: parsedId, primaryId, updatedIds: groupIds, status } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -234,20 +281,48 @@ const mergeTables = (req, res) => {
     const t1 = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(tableId1);
     const t2 = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(tableId2);
     if (!t1 || !t2) return res.status(404).json({ success: false, message: 'One or both tables not found.' });
-    if (t1.status === 'hold' || t2.status === 'hold') {
+
+    const primaryGroup = resolveMergedGroup(t1.id);
+    const secondaryGroup = resolveMergedGroup(t2.id);
+
+    if (primaryGroup.primaryId === secondaryGroup.primaryId) {
+      return res.status(409).json({ success: false, message: 'These tables are already in the same merged group.' });
+    }
+
+    const allInvolvedIds = [...new Set([...primaryGroup.groupIds, ...secondaryGroup.groupIds])];
+    const placeholders = allInvolvedIds.map(() => '?').join(',');
+    const involvedRows = db.prepare(`SELECT id, status FROM tables WHERE id IN (${placeholders})`).all(...allInvolvedIds);
+
+    if (involvedRows.some(r => r.status === 'hold')) {
       return res.status(409).json({ success: false, message: 'Cannot merge tables with active orders. Please bill all orders first.' });
     }
-    if (t1.merged_with_id || t2.merged_with_id) {
-      return res.status(409).json({ success: false, message: 'One or both tables are already merged. Unmerge first.' });
-    }
 
-    db.prepare('UPDATE tables SET merged_with_id = ? WHERE id = ?').run(tableId1, tableId2);
+    const finalPrimaryId = primaryGroup.primaryId;
+    const anyOccupied = involvedRows.some(r => r.status === 'occupied');
+    const syncedStatus = anyOccupied ? 'occupied' : 'free';
+    const syncedOccupied = anyOccupied ? 1 : 0;
+
+    db.transaction(() => {
+      // Merge t2 (and any tables previously merged into t2) directly under finalPrimaryId
+      for (const sid of secondaryGroup.groupIds) {
+        if (sid !== finalPrimaryId) {
+          db.prepare('UPDATE tables SET merged_with_id = ? WHERE id = ?').run(finalPrimaryId, sid);
+        }
+      }
+      // Sync status across the entire merged group
+      db.prepare(`UPDATE tables SET status = ?, is_occupied = ?, updated_at = datetime('now') WHERE id IN (${placeholders})`)
+        .run(syncedStatus, syncedOccupied, ...allInvolvedIds);
+    })();
 
     if (req.io) {
-      req.io.of('/admin').emit('table:merged', { tableId1: parseInt(tableId1), tableId2: parseInt(tableId2) });
+      req.io.of('/admin').emit('table:merged', { tableId1: finalPrimaryId, tableId2: parseInt(tableId2) });
+      for (const gid of allInvolvedIds) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: syncedStatus });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: syncedStatus });
+      }
     }
 
-    res.json({ success: true, data: { mergedIntoTableId: parseInt(tableId1), mergedTableId: parseInt(tableId2) } });
+    res.json({ success: true, data: { mergedIntoTableId: finalPrimaryId, mergedTableId: parseInt(tableId2), status: syncedStatus } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -255,18 +330,50 @@ const mergeTables = (req, res) => {
 
 const unmergeTables = (req, res) => {
   const { id } = req.params;
+  const parsedId = parseInt(id);
   try {
-    db.prepare('UPDATE tables SET merged_with_id = NULL WHERE id = ? OR merged_with_id = ?').run(id, id);
-    if (req.io) {
-      req.io.of('/admin').emit('table:unmerged', { tableId: parseInt(id) });
+    const target = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parsedId);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Table not found.' });
     }
-    res.json({ success: true });
+
+    let releasedIds = [];
+    db.transaction(() => {
+      if (target.merged_with_id) {
+        // Unmerge only this secondary table so other siblings stay merged with primary
+        db.prepare('UPDATE tables SET merged_with_id = NULL WHERE id = ?').run(parsedId);
+        releasedIds = [parsedId];
+      } else {
+        // Primary table unmerge: release all tables merged into it
+        const children = db.prepare('SELECT id FROM tables WHERE merged_with_id = ? AND COALESCE(is_deleted, 0) = 0').all(parsedId);
+        releasedIds = children.map(c => c.id);
+        db.prepare('UPDATE tables SET merged_with_id = NULL WHERE merged_with_id = ?').run(parsedId);
+      }
+
+      // Reset unmerged secondary tables to free if they have no direct unbilled orders
+      for (const rid of releasedIds) {
+        const directOrders = db.prepare("SELECT COUNT(*) as count FROM orders WHERE table_id = ? AND status != 'billed'").get(rid);
+        if (directOrders.count === 0) {
+          db.prepare("UPDATE tables SET status = 'free', is_occupied = 0, updated_at = datetime('now') WHERE id = ?").run(rid);
+        }
+      }
+    })();
+
+    if (req.io) {
+      req.io.of('/admin').emit('table:unmerged', { tableId: parsedId, releasedIds });
+      for (const rid of releasedIds) {
+        req.io.of('/admin').emit('table:statusChanged', { tableId: rid, status: 'free' });
+        req.io.of('/waiter').emit('table:statusChanged', { tableId: rid, status: 'free' });
+      }
+    }
+    res.json({ success: true, releasedIds });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
 module.exports = {
+  resolveMergedGroup,
   getTables,
   getTableById,
   createTable,

@@ -101,7 +101,12 @@ const MenuPage = () => {
         try {
           const tableRes = await api.get(`/tables/${tableId}`);
           if (tableRes.data?.data?.table_number) {
-            setTable(tableRes.data.data.id, tableRes.data.data.table_number);
+            const t = tableRes.data.data;
+            const effectiveId = t.primary_table_id || t.id;
+            const displayLabel = t.primary_table_number
+              ? `${t.table_number} (Merged → ${t.primary_table_number})`
+              : t.table_number;
+            setTable(effectiveId, displayLabel);
           } else {
             setTable(tableId, `Table ${tableId}`);
           }

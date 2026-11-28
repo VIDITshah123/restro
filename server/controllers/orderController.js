@@ -1,5 +1,6 @@
 const db = require('../db');
 const kotService = require('../services/kotService');
+const { resolveMergedGroup } = require('./tableController');
 
 const createOrder = (req, res) => {
   const {
@@ -25,6 +26,7 @@ const createOrder = (req, res) => {
 
     let effectiveTableId = tableId ? parseInt(tableId) : null;
     let effectiveTableNumber = 'Table';
+    let mergedGroupIds = [];
 
     if (orderType === 'takeaway') {
       effectiveTableId = 9991;
@@ -36,8 +38,11 @@ const createOrder = (req, res) => {
       if (!effectiveTableId) {
         return res.status(400).json({ success: false, message: 'Table ID is required for Dine-in orders.' });
       }
-      const tableRow = db.prepare('SELECT table_number FROM tables WHERE id = ?').get(effectiveTableId);
-      effectiveTableNumber = tableRow ? tableRow.table_number : `Table ${effectiveTableId}`;
+      // Route order to primary table if the requested table is merged
+      const { primaryId, primaryTable, groupIds } = resolveMergedGroup(effectiveTableId);
+      effectiveTableId = primaryId;
+      mergedGroupIds = groupIds.length > 0 ? groupIds : [effectiveTableId];
+      effectiveTableNumber = primaryTable ? primaryTable.table_number : `Table ${effectiveTableId}`;
     }
 
     // Generate unique session ID for takeaway/delivery or new sessions
@@ -112,9 +117,11 @@ const createOrder = (req, res) => {
         insertKotItem.run(kotId, oiId);
       }
 
-      // Update table occupancy only for dine-in tables
+      // Update table occupancy only for dine-in tables (sync entire merged group)
       if (orderType === 'dine_in' && effectiveTableId !== 9991 && effectiveTableId !== 9992) {
-        db.prepare('UPDATE tables SET is_occupied = 1, status = \'hold\' WHERE id = ?').run(effectiveTableId);
+        const idsToHold = mergedGroupIds.length > 0 ? mergedGroupIds : [effectiveTableId];
+        const ph = idsToHold.map(() => '?').join(',');
+        db.prepare(`UPDATE tables SET is_occupied = 1, status = 'hold' WHERE id IN (${ph})`).run(...idsToHold);
       }
     })();
 
@@ -140,12 +147,15 @@ const createOrder = (req, res) => {
       req.io.of('/kitchen').to('kitchen:global').emit('kot:new', kot);
       req.io.of('/admin').to('admin:global').emit('kot:new', kot);
       if (orderType === 'dine_in' && effectiveTableId !== 9991 && effectiveTableId !== 9992) {
-        req.io.of('/admin').emit('table:statusChanged', { tableId: effectiveTableId, status: 'hold' });
-        req.io.of('/waiter').emit('table:statusChanged', { tableId: effectiveTableId, status: 'hold' });
+        const idsToHold = mergedGroupIds.length > 0 ? mergedGroupIds : [effectiveTableId];
+        for (const gid of idsToHold) {
+          req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'hold' });
+          req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'hold' });
+        }
       }
     }
 
-    res.json({ success: true, data: { orderId, orderNumber, sessionId } });
+    res.json({ success: true, data: { orderId, orderNumber, sessionId, tableId: effectiveTableId, tableNumber: effectiveTableNumber } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -386,29 +396,33 @@ const requestBill = (req, res) => {
 
 const requestBillByTable = (req, res) => {
   const { tableId } = req.params;
-  const table = db.prepare('SELECT table_number FROM tables WHERE id = ?').get(tableId);
-  if (!table) return res.status(404).json({ success: false });
+  const { primaryId, primaryTable } = resolveMergedGroup(tableId);
+  if (!primaryTable) return res.status(404).json({ success: false });
 
   if (req.io) {
-    req.io.of('/admin').emit('notification:bill_request', { tableNumber: table.table_number, tableId: parseInt(tableId) });
+    req.io.of('/admin').emit('notification:bill_request', { tableNumber: primaryTable.table_number, tableId: primaryId });
   }
   res.json({ success: true });
 };
 
-// ── Billing: Get all un-billed orders for a table ─────────────────────────────
+// ── Billing: Get all un-billed orders for a table (resolves to merged group) ──
 const getBillingForTable = (req, res) => {
   const { tableId } = req.params;
   const parsedTableId = parseInt(tableId);
+  const isSystemChannel = parsedTableId === 9991 || parsedTableId === 9992;
+  const { groupIds } = isSystemChannel ? { groupIds: [parsedTableId] } : resolveMergedGroup(parsedTableId);
+  const targetIds = groupIds.length > 0 ? groupIds : [parsedTableId];
+  const ph = targetIds.map(() => '?').join(',');
 
-  // Find the time of the last billing event for this table
+  // Find the time of the last billing event for this table/group
   const lastBill = db.prepare(`
     SELECT MAX(updated_at) as last_billed
     FROM orders
-    WHERE table_id = ? AND status = 'billed'
-  `).get(parsedTableId);
+    WHERE table_id IN (${ph}) AND status = 'billed'
+  `).get(...targetIds);
 
   let orders;
-  if (lastBill && lastBill.last_billed && parsedTableId !== 9991 && parsedTableId !== 9992) {
+  if (lastBill && lastBill.last_billed && !isSystemChannel) {
     orders = db.prepare(`
       SELECT o.*,
       CASE
@@ -421,9 +435,9 @@ const getBillingForTable = (req, res) => {
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
       LEFT JOIN kot k ON o.id = k.order_id
-      WHERE o.table_id = ? AND o.status != 'billed' AND o.placed_at > ?
+      WHERE o.table_id IN (${ph}) AND o.status != 'billed' AND o.placed_at > ?
       ORDER BY o.placed_at ASC
-    `).all(parsedTableId, lastBill.last_billed);
+    `).all(...targetIds, lastBill.last_billed);
   } else {
     orders = db.prepare(`
       SELECT o.*,
@@ -437,9 +451,9 @@ const getBillingForTable = (req, res) => {
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
       LEFT JOIN kot k ON o.id = k.order_id
-      WHERE o.table_id = ? AND o.status != 'billed'
+      WHERE o.table_id IN (${ph}) AND o.status != 'billed'
       ORDER BY o.placed_at ASC
-    `).all(parsedTableId);
+    `).all(...targetIds);
   }
 
   // Attach items to each order
@@ -456,15 +470,22 @@ const getBillingForTable = (req, res) => {
   res.json({ success: true, data: { orders, grandTotal } });
 };
 
-// ── Billing: Bill the entire table (all current orders) ───────────────────────
+// ── Billing: Bill the entire table / merged group ─────────────────────────────
 const generateTableBill = (req, res) => {
   const { tableId } = req.params;
   const { payment_method } = req.body;
 
   try {
     const parsedTableId = parseInt(tableId);
+    const isSystemChannel = parsedTableId === 9991 || parsedTableId === 9992;
+    const { primaryId, groupIds } = isSystemChannel
+      ? { primaryId: parsedTableId, groupIds: [parsedTableId] }
+      : resolveMergedGroup(parsedTableId);
+    const targetIds = groupIds.length > 0 ? groupIds : [primaryId];
+    const ph = targetIds.map(() => '?').join(',');
+
     const dateSlug = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
-    const sessionId = `SESS-${parsedTableId}-${dateSlug}`;
+    const sessionId = `SESS-${primaryId}-${dateSlug}`;
 
     db.transaction(() => {
       db.prepare(`
@@ -473,20 +494,22 @@ const generateTableBill = (req, res) => {
             updated_at = datetime('now'),
             payment_method = ?,
             session_id = COALESCE(session_id, ?)
-        WHERE table_id = ? AND status != 'billed'
-      `).run(payment_method || 'Cash', sessionId, parsedTableId);
+        WHERE table_id IN (${ph}) AND status != 'billed'
+      `).run(payment_method || 'Cash', sessionId, ...targetIds);
 
-      if (parsedTableId !== 9991 && parsedTableId !== 9992) {
-        db.prepare('UPDATE tables SET is_occupied = 0, status = \'free\' WHERE id = ?').run(parsedTableId);
+      if (!isSystemChannel) {
+        db.prepare(`UPDATE tables SET is_occupied = 0, status = 'free' WHERE id IN (${ph})`).run(...targetIds);
       }
     })();
 
     if (req.io) {
-      if (parsedTableId !== 9991 && parsedTableId !== 9992) {
-        req.io.of('/admin').emit('table:statusChanged', { tableId: parsedTableId, status: 'free' });
-        req.io.of('/waiter').emit('table:statusChanged', { tableId: parsedTableId, status: 'free' });
+      if (!isSystemChannel) {
+        for (const gid of targetIds) {
+          req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'free' });
+          req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'free' });
+        }
       }
-      req.io.of('/admin').emit('order:billed', { tableId: parsedTableId, sessionId });
+      req.io.of('/admin').emit('order:billed', { tableId: primaryId, sessionId });
     }
 
     res.json({ success: true, sessionId });
@@ -517,11 +540,15 @@ const billSingleOrder = (req, res) => {
         WHERE id = ?
       `).run(payment_method || 'Cash', sessionId, id);
 
+      let freedIds = [];
       if (order.order_type === 'dine_in' && order.table_id !== 9991 && order.table_id !== 9992) {
-        // Check if any other active orders exist for this table
-        const remaining = db.prepare("SELECT count(*) as count FROM orders WHERE table_id = ? AND status != 'billed'").get(order.table_id);
+        const { groupIds } = resolveMergedGroup(order.table_id);
+        const ids = groupIds.length > 0 ? groupIds : [order.table_id];
+        const ph = ids.map(() => '?').join(',');
+        const remaining = db.prepare(`SELECT count(*) as count FROM orders WHERE table_id IN (${ph}) AND status != 'billed'`).get(...ids);
         if (remaining.count === 0) {
-          db.prepare('UPDATE tables SET is_occupied = 0, status = \'free\' WHERE id = ?').run(order.table_id);
+          db.prepare(`UPDATE tables SET is_occupied = 0, status = 'free' WHERE id IN (${ph})`).run(...ids);
+          freedIds = ids;
         }
       }
     })();
@@ -529,10 +556,15 @@ const billSingleOrder = (req, res) => {
     if (req.io) {
       req.io.of('/admin').emit('order:billed', { orderId: id, sessionId });
       if (order.order_type === 'dine_in' && order.table_id !== 9991 && order.table_id !== 9992) {
-        const remaining = db.prepare("SELECT count(*) as count FROM orders WHERE table_id = ? AND status != 'billed'").get(order.table_id);
+        const { groupIds } = resolveMergedGroup(order.table_id);
+        const ids = groupIds.length > 0 ? groupIds : [order.table_id];
+        const ph = ids.map(() => '?').join(',');
+        const remaining = db.prepare(`SELECT count(*) as count FROM orders WHERE table_id IN (${ph}) AND status != 'billed'`).get(...ids);
         if (remaining.count === 0) {
-          req.io.of('/admin').emit('table:statusChanged', { tableId: order.table_id, status: 'free' });
-          req.io.of('/waiter').emit('table:statusChanged', { tableId: order.table_id, status: 'free' });
+          for (const gid of ids) {
+            req.io.of('/admin').emit('table:statusChanged', { tableId: gid, status: 'free' });
+            req.io.of('/waiter').emit('table:statusChanged', { tableId: gid, status: 'free' });
+          }
         }
       }
     }
@@ -605,7 +637,10 @@ const getPendingBills = (req, res) => {
         (SELECT COUNT(*) FROM orders o WHERE o.table_id = t.id AND o.status != 'billed') as order_count,
         (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.table_id = t.id AND o.status != 'billed') as total_amount
       FROM tables t
-      WHERE t.status IN ('occupied', 'hold') AND t.id NOT IN (9991, 9992) AND COALESCE(t.is_deleted, 0) = 0
+      WHERE t.status IN ('occupied', 'hold')
+        AND t.merged_with_id IS NULL
+        AND t.id NOT IN (9991, 9992)
+        AND COALESCE(t.is_deleted, 0) = 0
       ORDER BY t.table_number ASC
     `).all();
 

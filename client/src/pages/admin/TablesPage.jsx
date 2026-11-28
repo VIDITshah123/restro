@@ -138,6 +138,8 @@ const TablesPage = () => {
       setTables(prev => prev.map(t =>
         t.id === tableId2 || t.id === parseInt(tableId2) ? { ...t, merged_with_id: parseInt(tableId1) } : t
       ));
+      fetchTables();
+      fetchPendingBilling();
     });
 
     socket.on('table:unmerged', ({ tableId }) => {
@@ -146,6 +148,8 @@ const TablesPage = () => {
           ? { ...t, merged_with_id: null }
           : t
       ));
+      fetchTables();
+      fetchPendingBilling();
     });
 
     socket.on('notification:bill_request', (data) => {
@@ -305,29 +309,35 @@ const TablesPage = () => {
     }
   };
 
-  // Open order modal for specific table
+  // Open order modal for specific table (redirects merged table to primary table)
   const openOrderForTable = (table) => {
-    setSelectedTableForOrder(table);
+    const primaryTable = table.merged_with_id
+      ? (tables.find(t => t.id === table.merged_with_id) || table)
+      : table;
+    setSelectedTableForOrder(primaryTable);
     setIsPlaceOrderOpen(true);
   };
 
-  // Open billing modal for table
+  // Open billing modal for table (redirects merged table to primary table)
   const openTableBilling = async (table) => {
-    setSelectedBillingTarget({ type: 'table', id: table.id, data: table });
+    const targetTable = table.merged_with_id
+      ? (tables.find(t => t.id === table.merged_with_id) || table)
+      : table;
+    setSelectedBillingTarget({ type: 'table', id: targetTable.id, data: targetTable });
     setBillingDetail(null);
     setActiveReports([]);
     setIsBillingModalOpen(true);
     setBillingLoading(true);
     try {
       const [res, reportsRes] = await Promise.all([
-        api.get(`/billing/${table.id}`),
-        api.get(`/reports/table/${table.id}`)
+        api.get(`/billing/${targetTable.id}`),
+        api.get(`/reports/table/${targetTable.id}`)
       ]);
       setBillingDetail({
         ...res.data.data,
-        tableLabel: table.table_number,
+        tableLabel: targetTable.table_number,
         orderType: 'dine_in',
-        tableStatus: table.status,
+        tableStatus: targetTable.status,
       });
       setActiveReports(reportsRes.data.data || []);
     } catch (err) {
@@ -598,10 +608,12 @@ const TablesPage = () => {
           const st = table.status || 'free';
           const sc = STATUS_CONFIG[st] || STATUS_CONFIG.free;
           const mergedWithTable = table.merged_with_id ? tables.find(t => t.id === table.merged_with_id) : null;
-          const isMergedInto = tables.some(t => t.merged_with_id === table.id);
-          const rawPending = pendingTablesMap[table.id];
+          const mergedChildren = tables.filter(t => t.merged_with_id === table.id);
+          const isMergedInto = mergedChildren.length > 0;
+          const effectivePrimaryId = mergedWithTable ? mergedWithTable.id : table.id;
+          const rawPending = pendingTablesMap[effectivePrimaryId];
           const pendingInfo = rawPending && (rawPending.order_count || 0) > 0 ? rawPending : null;
-          const isBillRequested = billRequestedTables.has(table.id) || billRequestedTables.has(table.table_number);
+          const isBillRequested = billRequestedTables.has(effectivePrimaryId) || billRequestedTables.has(mergedWithTable?.table_number || table.table_number);
           const hasBillableOrders = Boolean(pendingInfo) || st === 'hold';
 
           return (
@@ -663,12 +675,12 @@ const TablesPage = () => {
               {/* Merged badge */}
               {mergedWithTable && (
                 <div className="mb-2 text-[10px] text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded-lg px-2 py-1 flex items-center gap-1">
-                  <GitMerge size={10} /> Merged into {mergedWithTable.table_number}
+                  <GitMerge size={10} /> Merged into {mergedWithTable.table_number} (Primary)
                 </div>
               )}
               {isMergedInto && (
                 <div className="mb-2 text-[10px] text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded-lg px-2 py-1 flex items-center gap-1">
-                  <GitMerge size={10} /> Has merged table
+                  <GitMerge size={10} /> Primary for: {mergedChildren.map(c => c.table_number).join(', ')}
                 </div>
               )}
 
@@ -694,7 +706,7 @@ const TablesPage = () => {
               <div className="flex flex-col gap-2 mt-auto">
                 <button onClick={() => openOrderForTable(table)}
                   className="w-full bg-amber-500/10 text-amber-500 border border-amber-500/20 font-bold text-xs py-2 rounded-xl hover:bg-amber-500/20 transition-colors flex items-center justify-center gap-1.5 uppercase tracking-wider cursor-pointer">
-                  <Utensils size={12} /> Place Order
+                  <Utensils size={12} /> {mergedWithTable ? `Order → ${mergedWithTable.table_number}` : 'Place Order'}
                 </button>
 
                 {/* Billing CTA when table has active/pending orders */}
@@ -708,7 +720,11 @@ const TablesPage = () => {
                     }`}
                   >
                     <Receipt size={13} />
-                    {pendingInfo ? `View & Bill (₹${pendingInfo.total_amount || 0})` : 'View & Bill'}
+                    {mergedWithTable
+                      ? `Bill ${mergedWithTable.table_number} (₹${pendingInfo?.total_amount || 0})`
+                      : pendingInfo
+                        ? `View & Bill (₹${pendingInfo.total_amount || 0})`
+                        : 'View & Bill'}
                   </button>
                 )}
 
@@ -854,9 +870,13 @@ const TablesPage = () => {
                   <select value={mergeTable1} onChange={e => setMergeTable1(e.target.value)}
                     className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-blue-500/50">
                     <option value="">Select table...</option>
-                    {tables.filter(t => mergableStatuses.includes(t.status || 'free') && !t.merged_with_id).map(t => (
-                      <option key={t.id} value={t.id}>{t.table_number} ({t.status || 'free'})</option>
-                    ))}
+                    {tables.filter(t => mergableStatuses.includes(t.status || 'free') && !t.merged_with_id).map(t => {
+                      const children = tables.filter(c => c.merged_with_id === t.id);
+                      const suffix = children.length > 0 ? ` — Primary for ${children.map(c => c.table_number).join(', ')}` : '';
+                      return (
+                        <option key={t.id} value={t.id}>{t.table_number} ({t.status || 'free'}){suffix}</option>
+                      );
+                    })}
                   </select>
                 </div>
                 <div>

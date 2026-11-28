@@ -173,6 +173,8 @@ const WaiterDashboard = () => {
     });
 
     socket.on('table:statusChanged', () => fetchTables());
+    socket.on('table:merged', () => fetchTables());
+    socket.on('table:unmerged', () => fetchTables());
 
     return () => {
       socket.disconnect();
@@ -226,7 +228,10 @@ const WaiterDashboard = () => {
       alert('Placing orders is disabled for your waiter account. Contact Admin.');
       return;
     }
-    setSelectedTableForOrder(table);
+    const primaryTable = table.merged_with_id
+      ? (tables.find(t => t.id === table.merged_with_id) || table)
+      : table;
+    setSelectedTableForOrder(primaryTable);
     setOrderModalType('dine_in');
     setIsPlaceOrderOpen(true);
   };
@@ -243,12 +248,15 @@ const WaiterDashboard = () => {
 
   const openBillModal = async (table, e) => {
     if (e) e.stopPropagation();
-    setBillingTable(table);
+    const targetTable = table.merged_with_id
+      ? (tables.find(t => t.id === table.merged_with_id) || table)
+      : table;
+    setBillingTable(targetTable);
     setBillLoading(true);
     setPaymentMethod('Cash');
     setPrintBill(false);
     try {
-      const res = await api.get(`/billing/${table.id}`);
+      const res = await api.get(`/billing/${targetTable.id}`);
       setBillDetails(res.data.data);
     } catch (err) {
       console.error('Failed to load bill details:', err);
@@ -543,6 +551,8 @@ const WaiterDashboard = () => {
 
                 const statusLabel = isHold ? 'Active Order' : isOccupied ? 'Guests Seated' : 'Free';
                 const statusTextClass = isHold ? 'text-red-400' : isOccupied ? 'text-amber-400' : 'text-emerald-400';
+                const mergedWith = table.merged_with_id ? tables.find(t => t.id === table.merged_with_id) : null;
+                const mergedChildren = tables.filter(c => c.merged_with_id === table.id);
 
                 return (
                   <div
@@ -566,6 +576,16 @@ const WaiterDashboard = () => {
                           <div className={`w-2.5 h-2.5 rounded-full ${dotClass}`} />
                         </div>
                       </div>
+                      {mergedWith && (
+                        <span className="inline-block mt-1 text-[10px] font-bold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2 py-0.5 rounded-md">
+                          Merged → {mergedWith.table_number} (Primary)
+                        </span>
+                      )}
+                      {mergedChildren.length > 0 && (
+                        <span className="inline-block mt-1 text-[10px] font-bold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2 py-0.5 rounded-md">
+                          Primary (+ {mergedChildren.map(c => c.table_number).join(', ')})
+                        </span>
+                      )}
                     </div>
 
                     {/* Actions Bar */}
