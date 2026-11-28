@@ -272,6 +272,7 @@ const TablesPage = () => {
     try {
       await api.patch(`/tables/${table.id}/status`, { status });
       setTables(prev => prev.map(t => t.id === table.id ? { ...t, status } : t));
+      fetchPendingBilling();
     } catch (err) {
       await showAlert(err.response?.data?.message || 'Error updating table status.', { title: 'Error', danger: true });
     }
@@ -598,7 +599,8 @@ const TablesPage = () => {
           const sc = STATUS_CONFIG[st] || STATUS_CONFIG.free;
           const mergedWithTable = table.merged_with_id ? tables.find(t => t.id === table.merged_with_id) : null;
           const isMergedInto = tables.some(t => t.merged_with_id === table.id);
-          const pendingInfo = pendingTablesMap[table.id];
+          const rawPending = pendingTablesMap[table.id];
+          const pendingInfo = rawPending && (rawPending.order_count || 0) > 0 ? rawPending : null;
           const isBillRequested = billRequestedTables.has(table.id) || billRequestedTables.has(table.table_number);
           const hasBillableOrders = Boolean(pendingInfo) || st === 'hold';
 
