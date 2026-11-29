@@ -42,6 +42,7 @@ const CustomTooltip = ({ active, payload, label }) => {
 const DashboardPage = () => {
   const [stats, setStats] = useState({ totalOrders: 0, revenue: 0, avgOrderValue: 0 });
   const [peakHours, setPeakHours] = useState(() => new Array(24).fill(0));
+  const [peakMeta, setPeakMeta] = useState({ hasData: false, sampleOrders: 0 });
 
   useEffect(() => {
     let isMounted = true;
@@ -68,15 +69,18 @@ const DashboardPage = () => {
       try {
         const peakRes = await api.get('/ai/peak-hours');
         if (isMounted) {
-          if (Array.isArray(peakRes.data?.hourlyVolume)) {
-            setPeakHours(peakRes.data.hourlyVolume);
-          } else {
-            setPeakHours(new Array(24).fill(0));
-          }
+          const vol = Array.isArray(peakRes.data?.hourlyVolume) ? peakRes.data.hourlyVolume : new Array(24).fill(0);
+          const hasAnyNonZero = vol.some(v => typeof v === 'number' && v > 0);
+          setPeakHours(vol);
+          setPeakMeta({
+            hasData: Boolean(peakRes.data?.hasData ?? hasAnyNonZero),
+            sampleOrders: peakRes.data?.sampleOrders || 0
+          });
         }
       } catch {
         if (isMounted) {
           setPeakHours(new Array(24).fill(0));
+          setPeakMeta({ hasData: false, sampleOrders: 0 });
         }
       }
     };
@@ -117,10 +121,14 @@ const DashboardPage = () => {
         initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}
         className="bg-[#0f0f0f] border border-white/5 rounded-2xl p-6"
       >
-        <div className="flex justify-between items-center mb-6">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
           <div>
             <h3 className="text-lg font-serif font-black text-gray-100 tracking-wide">Predicted Peak Hours</h3>
-            <p className="text-xs text-gray-500 mt-0.5 uppercase tracking-widest">AI-powered forecast</p>
+            <p className="text-xs text-gray-500 mt-0.5 uppercase tracking-widest">
+              {peakMeta.hasData
+                ? `Real-time AI forecast (${peakMeta.sampleOrders} orders analyzed)`
+                : 'Real-time AI forecast — awaiting order history'}
+            </p>
           </div>
           <span className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-full font-bold uppercase tracking-wider">
             <Sparkles size={12} />
@@ -128,7 +136,7 @@ const DashboardPage = () => {
           </span>
         </div>
         <div className="h-72 w-full min-w-0" style={{ minHeight: 288 }}>
-          {safePeakHours.length > 0 ? (
+          {peakMeta.hasData ? (
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280}>
               <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
@@ -145,10 +153,13 @@ const DashboardPage = () => {
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <div className="h-full flex items-center justify-center">
-              <div className="text-center">
-                <Sparkles size={32} className="text-amber-500/30 mx-auto mb-3" />
-                <p className="text-gray-600 text-sm uppercase tracking-widest">Loading AI Forecast…</p>
+            <div className="h-full flex items-center justify-center border border-dashed border-white/10 rounded-xl bg-black/20 px-4">
+              <div className="text-center max-w-md">
+                <Sparkles size={32} className="text-amber-500/35 mx-auto mb-3" />
+                <p className="text-gray-300 text-sm font-bold">No Order History Yet</p>
+                <p className="text-gray-500 text-xs mt-1">
+                  Peak hour predictions are computed strictly from real-time orders. Place orders to populate your forecast.
+                </p>
               </div>
             </div>
           )}

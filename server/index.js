@@ -254,7 +254,7 @@ app.use('/api/ai', async (req, res) => {
       return res.json({ success: true, suggestions: [] });
     }
     if (req.path.includes('peak-hours')) {
-      return res.json({ success: true, hourlyVolume: new Array(24).fill(0) });
+      return res.json({ success: true, hourlyVolume: new Array(24).fill(0), hasData: false, sampleOrders: 0 });
     }
     res.status(200).json({ success: false, message: 'AI Service offline', data: [] });
   }
