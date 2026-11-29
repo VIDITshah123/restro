@@ -76,7 +76,10 @@ const deleteTableGroup = (req, res) => {
     if (inUse.count > 0) {
       return res.status(409).json({ success: false, message: 'Cannot delete group: active tables are assigned to it. Remove tables from this group first.' });
     }
-    db.prepare('DELETE FROM table_groups WHERE id = ?').run(id);
+    db.transaction(() => {
+      db.prepare('UPDATE tables SET group_id = NULL WHERE group_id = ? AND COALESCE(is_deleted, 0) = 1').run(id);
+      db.prepare('DELETE FROM table_groups WHERE id = ?').run(id);
+    })();
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
