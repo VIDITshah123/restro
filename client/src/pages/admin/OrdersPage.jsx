@@ -398,11 +398,11 @@ const OrdersPage = () => {
                   const selectClass = "bg-[#0f0f0f] border border-white/10 text-gray-300 text-sm rounded-xl px-3 py-2.5 outline-none focus:ring-1 focus:ring-amber-500/50 transition-all";
 
                   return (
-                  <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
+                  <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
                     {/* Header */}
-                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex justify-between items-start mb-8 flex-wrap gap-4">
+                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex justify-between items-start mb-6 sm:mb-8 flex-wrap gap-4">
                       <div>
-                        <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+                        <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
                           Orders & Reports
                         </h1>
                         <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">
@@ -464,7 +464,7 @@ const OrdersPage = () => {
                           </motion.div>
 
                             {/* Main Table Container */}
-                            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-hidden shadow-2xl">
+                            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-x-auto shadow-2xl">
 
                               {/* 1. SESSION WISE VIEW (Primary Grouped View) */}
                               {reportType === 'Session Wise' && (

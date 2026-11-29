@@ -26,6 +26,7 @@ import WaitersPage from './pages/admin/WaitersPage';
 import StaffRosterPage from './pages/admin/StaffRosterPage';
 import ReportsPage from './pages/admin/ReportsPage';
 import CancellationLogPage from './pages/admin/CancellationLogPage';
+import TaxSettingsPage from './pages/admin/TaxSettingsPage';
 
 const ProtectedRoute = ({ children, roles }) => {
   const { token, role } = useAuthStore();
@@ -64,6 +65,7 @@ function App() {
             <Route path="reports" element={<ReportsPage />} />
             <Route path="cancellations" element={<CancellationLogPage />} />
             <Route path="shifts" element={<ShiftClosingPage />} />
+            <Route path="taxes" element={<TaxSettingsPage />} />
           </Route>
 
           {/* Kitchen Portal */}

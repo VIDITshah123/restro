@@ -142,6 +142,12 @@ const ReceiptFunnelPage = () => {
                   <span>-₹{receipt.totalDiscount.toFixed(2)}</span>
                 </div>
               )}
+              {Array.isArray(receipt.taxBreakdown) && receipt.taxBreakdown.map((t, idx) => (
+                <div key={idx} className="flex justify-between text-gray-400">
+                  <span>{t.name}{t.type === 'percent' ? ` (${t.rate}%)` : ''}</span>
+                  <span>+₹{Number(t.amount).toFixed(2)}</span>
+                </div>
+              ))}
               <div className="flex justify-between items-center pt-2 border-t border-white/10 text-base font-black">
                 <span className="text-gray-200 font-serif">Total Paid</span>
                 <span className="text-2xl text-amber-400">₹{receipt.grandTotal.toFixed(2)}</span>

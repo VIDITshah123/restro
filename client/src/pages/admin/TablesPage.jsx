@@ -369,14 +369,21 @@ const TablesPage = () => {
   };
 
   // Open billing modal for takeaway / delivery direct order
-  const openDirectOrderBilling = (order) => {
+  const openDirectOrderBilling = async (order) => {
     setSettledReceipt(null);
     setSelectedBillingTarget({ type: 'order', id: order.id, data: order });
     setActiveReports([]);
+    let billingConfig = null;
+    try {
+      const cfgRes = await api.get('/settings/billing-config');
+      billingConfig = cfgRes.data?.data || null;
+    } catch {}
     setBillingLoading(false);
     setBillingDetail({
       orders: [order],
+      subtotal: order.total_amount,
       grandTotal: order.total_amount,
+      billingConfig,
       tableLabel: order.table_number,
       orderType: order.order_type,
       onlinePlatform: order.online_platform,
@@ -457,8 +464,10 @@ const TablesPage = () => {
         sessionId: res.data.sessionId,
         tableLabel: label,
         grandTotal: res.data.grandTotal ?? billingDetail?.grandTotal ?? 0,
-        subtotal: res.data.subtotal ?? billingDetail?.grandTotal ?? 0,
+        subtotal: res.data.subtotal ?? billingDetail?.subtotal ?? billingDetail?.grandTotal ?? 0,
         discountAmount: res.data.discountAmount || 0,
+        taxAmount: res.data.taxAmount || 0,
+        taxBreakdown: res.data.taxBreakdown || [],
         paymentMethod,
         customerPhone: billingDetail?.customerPhone || ''
       });
@@ -531,11 +540,11 @@ const TablesPage = () => {
   const mergableStatuses = ['free', 'occupied'];
 
   return (
-    <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
+    <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
       {/* Header */}
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-wrap justify-between items-start mb-6 gap-4">
         <div>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
             Tables & Billing
           </h1>
           <p className="text-gray-500 text-sm mt-1 flex flex-wrap gap-3">
@@ -593,7 +602,7 @@ const TablesPage = () => {
       {/* Filter Bar */}
       <div className="mb-6 flex flex-wrap gap-3 items-center">
         {/* Status filter */}
-        <div className="flex gap-1 bg-[#0f0f0f] border border-white/5 rounded-xl p-1">
+        <div className="flex gap-1 bg-[#0f0f0f] border border-white/5 rounded-xl p-1 overflow-x-auto max-w-full">
           {[{ value: 'all', label: 'All' }, { value: 'free', label: '🟢 Free' }, { value: 'occupied', label: '🟡 Seated' }, { value: 'hold', label: '🔴 Active' }].map(opt => (
             <button key={opt.value} onClick={() => setFilterStatus(opt.value)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterStatus === opt.value ? 'bg-amber-500 text-black' : 'text-gray-500 hover:text-gray-200'}`}>

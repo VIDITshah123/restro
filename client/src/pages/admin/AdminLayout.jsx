@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -82,6 +82,7 @@ const AdminLayout = () => {
   const [helpRequests, setHelpRequests] = useState([]);
   const [unreadReportsCount, setUnreadReportsCount] = useState(0);
   const [showPinSwitch, setShowPinSwitch] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const socketRef = useRef(null);
   const helpRequestsRef = useRef([]);
 
@@ -205,101 +206,156 @@ const AdminLayout = () => {
     { name: 'Reports', path: '/admin/reports', icon: Flag },
     { name: 'Cancellations', path: '/admin/cancellations', icon: XCircle },
     { name: 'Shift / Z-Report', path: '/admin/shifts', icon: Wallet },
+    { name: 'Tax & Charges', path: '/admin/taxes', icon: Percent },
   ];
 
-  return (
-    <div className="h-screen overflow-hidden bg-[#0a0a0a] flex font-sans">
-      {/* Sidebar */}
-      <aside className="w-64 bg-[#0f0f0f] border-r border-white/5 flex flex-col">
-        {/* Brand */}
-        <div className="px-6 py-6 border-b border-white/5">
-          <h2 className="text-lg font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight mb-1 flex items-center justify-between">
-            Yummy Bites
+  const renderSidebarContent = (onNavClick) => (
+    <>
+      {/* Brand */}
+      <div className="px-6 py-5 border-b border-white/5 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-lg font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight mb-0.5 flex items-center gap-2">
+            <span className="truncate">Yummy Bites</span>
             {helpRequests.length > 0 && (
-              <span className="bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full animate-bounce shadow-[0_0_10px_rgba(239,68,68,0.5)]">
+              <span className="bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full animate-bounce shadow-[0_0_10px_rgba(239,68,68,0.5)] shrink-0">
                 {helpRequests.length} HELP
               </span>
             )}
           </h2>
           <p className="text-xs text-gray-600 truncate font-medium">{email}</p>
         </div>
-
-        {/* Nav */}
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.map(item => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.path;
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`flex items-center justify-between px-4 py-3 rounded-xl font-medium text-sm transition-all duration-200 group
-                  ${isActive
-                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.05)]'
-                    : 'text-gray-500 hover:bg-white/5 hover:text-gray-300 border border-transparent'
-                  }`}
-              >
-                <div className="flex items-center gap-3">
-                  <Icon size={18} strokeWidth={isActive ? 2 : 1.5} className={isActive ? 'text-amber-500' : 'text-gray-600 group-hover:text-gray-400'} />
-                  {item.name}
-                </div>
-                 {item.name === 'Tables' && hasBillRequests && (
-                  <span className="flex h-2.5 w-2.5 relative">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-                  </span>
-                )}
-                {item.name === 'Reports' && unreadReportsCount > 0 && (
-                  <span className="bg-red-600 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center shadow-[0_0_8px_rgba(220,38,38,0.4)]">
-                    {unreadReportsCount}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Quick Switch PIN + Logout */}
-        <div className="p-3 border-t border-white/5 space-y-1">
+        {onNavClick && (
           <button
-            onClick={() => setShowPinSwitch(true)}
-            className="flex items-center gap-3 w-full px-4 py-2.5 text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-amber-500/20 cursor-pointer"
+            type="button"
+            onClick={onNavClick}
+            className="lg:hidden p-1.5 rounded-lg bg-white/5 text-gray-400 hover:text-white cursor-pointer"
+            aria-label="Close navigation"
           >
-            <KeyRound size={16} strokeWidth={1.75} />
-            Switch User (PIN)
+            <X size={18} />
           </button>
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-3 w-full px-4 py-3 text-red-400/70 hover:text-red-400 hover:bg-red-500/5 rounded-xl font-medium text-sm transition-all border border-transparent hover:border-red-500/10"
-          >
-            <LogOut size={18} strokeWidth={1.5} />
-            Logout
-          </button>
-        </div>
-        <PinSwitchModal isOpen={showPinSwitch} onClose={() => setShowPinSwitch(false)} />
+        )}
+      </div>
+
+      {/* Nav */}
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        {navItems.map(item => {
+          const Icon = item.icon;
+          const isActive = location.pathname === item.path;
+          return (
+            <Link
+              key={item.path}
+              to={item.path}
+              onClick={onNavClick}
+              className={`flex items-center justify-between px-4 py-3 rounded-xl font-medium text-sm transition-all duration-200 group
+                ${isActive
+                  ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.05)]'
+                  : 'text-gray-500 hover:bg-white/5 hover:text-gray-300 border border-transparent'
+                }`}
+            >
+              <div className="flex items-center gap-3">
+                <Icon size={18} strokeWidth={isActive ? 2 : 1.5} className={isActive ? 'text-amber-500' : 'text-gray-600 group-hover:text-gray-400'} />
+                {item.name}
+              </div>
+              {item.name === 'Tables' && hasBillRequests && (
+                <span className="flex h-2.5 w-2.5 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+                </span>
+              )}
+              {item.name === 'Reports' && unreadReportsCount > 0 && (
+                <span className="bg-red-600 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center shadow-[0_0_8px_rgba(220,38,38,0.4)]">
+                  {unreadReportsCount}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Quick Switch PIN + Logout */}
+      <div className="p-3 border-t border-white/5 space-y-1">
+        <button
+          onClick={() => { if (onNavClick) onNavClick(); setShowPinSwitch(true); }}
+          className="flex items-center gap-3 w-full px-4 py-2.5 text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-amber-500/20 cursor-pointer"
+        >
+          <KeyRound size={16} strokeWidth={1.75} />
+          Switch User (PIN)
+        </button>
+        <button
+          onClick={handleLogout}
+          className="flex items-center gap-3 w-full px-4 py-3 text-red-400/70 hover:text-red-400 hover:bg-red-500/5 rounded-xl font-medium text-sm transition-all border border-transparent hover:border-red-500/10 cursor-pointer"
+        >
+          <LogOut size={18} strokeWidth={1.5} />
+          Logout
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="h-screen overflow-hidden bg-[#0a0a0a] flex font-sans">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 bg-[#0f0f0f] border-r border-white/5 flex-col">
+        {renderSidebarContent()}
       </aside>
 
+      {/* Mobile & Tablet Slide-out Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div className="fixed inset-0 bg-black/75 backdrop-blur-sm" />
+          <aside
+            className="relative z-10 w-72 max-w-[85vw] bg-[#0f0f0f] border-r border-white/10 flex flex-col h-full shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            {renderSidebarContent(() => setMobileMenuOpen(false))}
+          </aside>
+        </div>
+      )}
+
+      <PinSwitchModal isOpen={showPinSwitch} onClose={() => setShowPinSwitch(false)} />
+
       {/* Main Content */}
-      <main className="flex-1 overflow-hidden bg-[#0a0a0a] flex flex-col relative">
+      <main className="flex-1 min-w-0 overflow-hidden bg-[#0a0a0a] flex flex-col relative">
         {/* Top Header Banner */}
-        <header className="bg-[#0f0f0f] border-b border-white/5 px-8 py-4 flex justify-between items-center z-40">
-          <div className="flex items-center gap-2 text-sm font-semibold text-gray-400">
-            Admin Management Portal
-            {unreadReportsCount > 0 && (
-              <span className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs px-2.5 py-1 rounded-full font-bold animate-pulse flex items-center gap-1.5 ml-3">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
-                {unreadReportsCount} Issue{unreadReportsCount > 1 ? 's' : ''} Reported
-              </span>
-            )}
+        <header className="bg-[#0f0f0f] border-b border-white/5 px-4 sm:px-6 lg:px-8 py-3.5 flex justify-between items-center gap-3 z-40 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-white/5 border border-white/10 text-gray-300 hover:text-white cursor-pointer shrink-0"
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-gray-400 truncate">
+              <span className="truncate">Admin Management Portal</span>
+              {unreadReportsCount > 0 && (
+                <span className="bg-red-500/10 border border-red-500/20 text-red-400 text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full font-bold animate-pulse flex items-center gap-1.5 shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
+                  <span className="hidden sm:inline">{unreadReportsCount} Issue{unreadReportsCount > 1 ? 's' : ''} Reported</span>
+                  <span className="sm:hidden">{unreadReportsCount} Issue{unreadReportsCount > 1 ? 's' : ''}</span>
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowPinSwitch(true)}
+              className="lg:hidden px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <KeyRound size={12} /> PIN
+            </button>
             {helpRequests.length > 0 ? (
-              <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-2 animate-pulse">
+              <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1.5 rounded-full flex items-center gap-1.5 sm:gap-2 animate-pulse">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
-                <span>{helpRequests.length} Help Request{helpRequests.length > 1 ? 's' : ''} Pending</span>
+                <span>{helpRequests.length} Help</span>
               </div>
             ) : (
-              <div className="bg-green-500/10 border border-green-500/20 text-green-500 text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-2">
+              <div className="hidden sm:flex bg-green-500/10 border border-green-500/20 text-green-500 text-xs font-bold px-3 py-1.5 rounded-full items-center gap-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-green-500"></span>
                 <span>All Customers Assisted</span>
               </div>
@@ -313,7 +369,7 @@ const AdminLayout = () => {
 
         {/* Floating Help Requests Alert Panel */}
         {helpRequests.length > 0 && (
-          <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-3 w-80 max-h-[85vh] overflow-y-auto">
+          <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-80 z-[100] flex flex-col gap-3 max-h-[85vh] overflow-y-auto">
             {helpRequests.map((req) => (
               <div 
                 key={req.id} 

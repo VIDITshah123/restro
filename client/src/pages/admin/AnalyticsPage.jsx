@@ -99,11 +99,11 @@ const AnalyticsPage = () => {
   );
 
   return (
-    <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
+    <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
       {/* Header */}
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex justify-between items-start mb-8 flex-wrap gap-4">
+      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex justify-between items-start mb-6 sm:mb-8 flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
             Analytics
           </h1>
           <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">Reports & Performance Hub</p>
@@ -179,24 +179,26 @@ const AnalyticsPage = () => {
       {/* Charts row 2 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <SectionCard title="Least Performing Dishes" delay={0.5}>
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-white/5">
-                <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Dish</th>
-                <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Sold</th>
-                <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Revenue</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.leastDishes.map((dish, i) => (
-                <tr key={i} className="border-b border-white/5 last:border-0">
-                  <td className="py-3 text-sm font-medium text-gray-300">{dish.name}</td>
-                  <td className="py-3 text-sm text-gray-500">{dish.total_sold}</td>
-                  <td className="py-3 text-sm font-black text-red-400">₹{dish.revenue}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left min-w-[340px]">
+              <thead>
+                <tr className="border-b border-white/5">
+                  <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Dish</th>
+                  <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Sold</th>
+                  <th className="pb-3 text-xs text-gray-600 uppercase tracking-wider">Revenue</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.leastDishes.map((dish, i) => (
+                  <tr key={i} className="border-b border-white/5 last:border-0">
+                    <td className="py-3 text-sm font-medium text-gray-300">{dish.name}</td>
+                    <td className="py-3 text-sm text-gray-500">{dish.total_sold}</td>
+                    <td className="py-3 text-sm font-black text-red-400">₹{dish.revenue}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </SectionCard>
 
         <SectionCard title="Revenue by Payment Method" delay={0.55}>

@@ -404,11 +404,11 @@ const MenuManagementPage = () => {
   const selectCls = "bg-[#0f0f0f] border border-white/10 text-gray-300 text-sm rounded-xl px-3 py-2.5 outline-none focus:ring-1 focus:ring-amber-500/50 transition-all";
 
   return (
-    <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
+    <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
       {/* Header */}
-      <div className="flex justify-between items-center mb-8 flex-wrap gap-4">
+      <div className="flex justify-between items-center mb-6 sm:mb-8 flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
             Menu
           </h1>
           <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">{menu.length} items</p>
@@ -467,7 +467,8 @@ const MenuManagementPage = () => {
       </div>
       
       <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-hidden">
-        <table className="w-full text-left">
+        <div className="overflow-x-auto">
+        <table className="w-full text-left min-w-[680px]">
           <thead>
             <tr className="border-b border-white/5">
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Item Name</th>
@@ -516,6 +517,7 @@ const MenuManagementPage = () => {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Variant Management Panel */}
@@ -579,7 +581,7 @@ const MenuManagementPage = () => {
                   <span className="text-sm font-bold text-red-400">Non-Veg</span>
                 </label>
               </div>
-              <div className={`grid ${showComboBuilder ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}>
+              <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
                 <div><label className={labelCls}>Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
                 <div><label className={labelCls}>Cost Price (₹)</label><input type="number" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional" readOnly={showComboBuilder} /></div>
                 {!showComboBuilder && (

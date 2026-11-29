@@ -367,7 +367,7 @@ const KOTBoard = () => {
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-gray-200">
       {/* Top Bar */}
-      <div className="sticky top-0 z-10 bg-[#0a0a0a]/90 backdrop-blur-xl border-b border-white/5 px-6 py-4 space-y-3">
+      <div className="sticky top-0 z-10 bg-[#0a0a0a]/90 backdrop-blur-xl border-b border-white/5 px-4 sm:px-6 py-4 space-y-3">
         <div className="flex justify-between items-center flex-wrap gap-4">
           <div className="flex items-center gap-3">
             <ChefHat size={28} className="text-amber-500" />
@@ -425,7 +425,7 @@ const KOTBoard = () => {
       </div>
 
       {/* KOT Grid */}
-      <div className="p-6">
+      <div className="p-4 sm:p-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 auto-rows-max">
           <AnimatePresence>
             {visibleKots.map((kot) => (

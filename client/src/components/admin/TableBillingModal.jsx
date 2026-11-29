@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Receipt, Loader2, Printer, Flag, Globe, MapPin, Phone, User,
-  Tag, Gift, MessageCircle, Copy, Check, ExternalLink
+  Tag, Gift, MessageCircle, Copy, Check, ExternalLink, Percent
 } from 'lucide-react';
 import { toISTFull } from '../../lib/utils';
 import ThermalReceipt from './ThermalReceipt';
+import { computeTaxesAndCharges, DEFAULT_BILLING_CONFIG } from '../../utils/taxConfig';
 
 const DISCOUNT_REASONS = [
   'Owner Comp',
@@ -71,7 +73,7 @@ const TableBillingModal = ({
 
   if (!isOpen) return null;
 
-  const grossSubtotal = billing?.grandTotal || 0;
+  const grossSubtotal = billing?.subtotal ?? billing?.grandTotal ?? 0;
   const numericVal = Math.max(0, parseFloat(discountValue) || 0);
   let computedDiscount = 0;
   if (discountType === 'percent') {
@@ -81,7 +83,10 @@ const TableBillingModal = ({
   } else if (discountType === 'comp') {
     computedDiscount = parseFloat(grossSubtotal.toFixed(2));
   }
-  const netTotal = Math.max(0, parseFloat((grossSubtotal - computedDiscount).toFixed(2)));
+  const netSubtotal = Math.max(0, parseFloat((grossSubtotal - computedDiscount).toFixed(2)));
+  const activeTaxConfig = billing?.billingConfig || DEFAULT_BILLING_CONFIG;
+  const taxCalc = computeTaxesAndCharges(netSubtotal, billing?.orderType || 'dine_in', activeTaxConfig);
+  const netTotal = taxCalc.grandTotal;
   const effectiveDiscountReason = discountReasonPreset === 'Other' ? customDiscountReason.trim() : discountReasonPreset;
 
   const handleConfirmGenerate = () => {
@@ -142,14 +147,14 @@ const TableBillingModal = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-0 sm:p-4"
           onClick={onClose}
         >
           <motion.div
             initial={{ scale: 0.96, y: 16 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.96, y: 16 }}
-            className="bg-[#0f0f0f] border border-amber-500/20 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
+            className="bg-[#0f0f0f] border border-amber-500/20 rounded-none sm:rounded-2xl w-full max-w-2xl h-full sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -367,7 +372,8 @@ const TableBillingModal = ({
                                 <span>Order #{order.order_number || order.id}</span>
                                 <span>{toISTFull(order.placed_at)}</span>
                               </div>
-                              <table className="w-full text-sm">
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-sm min-w-[420px]">
                                 <tbody className="divide-y divide-white/5">
                                   {order.items.map(item => (
                                     <tr key={item.id}>
@@ -410,6 +416,7 @@ const TableBillingModal = ({
                                   ))}
                                 </tbody>
                               </table>
+                              </div>
                               <div className="px-4 py-2.5 bg-black/40 flex justify-between text-xs font-bold border-t border-white/5">
                                 <span className="text-gray-500 uppercase tracking-wider">Order Subtotal</span>
                                 <span className="text-amber-500">₹{order.total_amount}</span>
@@ -514,23 +521,43 @@ const TableBillingModal = ({
                             )}
                           </div>
 
-                          {/* Totals Summary */}
+                          {/* Totals & Dynamic Tax Breakdown */}
                           <div className="border-t-2 border-amber-500/20 pt-4 space-y-1.5">
+                            <div className="flex justify-between text-xs text-gray-400">
+                              <span>Items Subtotal</span>
+                              <span className="font-mono">₹{grossSubtotal.toFixed(2)}</span>
+                            </div>
                             {computedDiscount > 0 && (
+                              <div className="flex justify-between text-xs text-green-400 font-bold">
+                                <span>Discount ({effectiveDiscountReason || discountType})</span>
+                                <span className="font-mono">-₹{computedDiscount.toFixed(2)}</span>
+                              </div>
+                            )}
+                            {!activeTaxConfig.taxesEnabled ? (
+                              <div className="flex justify-between items-center text-[11px] text-gray-500 italic">
+                                <span>Taxes & Extra Charges Disabled</span>
+                                <Link to="/admin/taxes" onClick={onClose} className="text-amber-400 hover:underline not-italic font-semibold flex items-center gap-1">
+                                  <Percent size={10} /> Configure
+                                </Link>
+                              </div>
+                            ) : (
                               <>
-                                <div className="flex justify-between text-xs text-gray-400">
-                                  <span>Subtotal</span>
-                                  <span>₹{grossSubtotal.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between text-xs text-green-400 font-bold">
-                                  <span>Discount ({effectiveDiscountReason || discountType})</span>
-                                  <span>-₹{computedDiscount.toFixed(2)}</span>
+                                {taxCalc.breakdown.map((b, idx) => (
+                                  <div key={idx} className="flex justify-between text-xs text-gray-400">
+                                    <span>{b.name} ({b.type === 'percent' ? `${b.rate}%` : `Fixed ₹${b.rate}`})</span>
+                                    <span className="font-mono">+₹{b.amount.toFixed(2)}</span>
+                                  </div>
+                                ))}
+                                <div className="flex justify-end">
+                                  <Link to="/admin/taxes" onClick={onClose} className="text-[10px] text-amber-400/80 hover:text-amber-300 hover:underline font-semibold flex items-center gap-1">
+                                    <Percent size={10} /> Edit Tax / Fee Rules
+                                  </Link>
                                 </div>
                               </>
                             )}
-                            <div className="flex justify-between items-center">
-                              <span className="font-serif text-gray-400 tracking-wider text-sm uppercase">Net Payable Total</span>
-                              <span className="text-3xl font-black text-amber-500">₹{netTotal.toFixed(2)}</span>
+                            <div className="flex justify-between items-center pt-1.5 border-t border-white/5">
+                              <span className="font-serif text-gray-300 tracking-wider text-sm uppercase font-bold">Final Payable Total</span>
+                              <span className="text-2xl sm:text-3xl font-black text-amber-500 font-mono">₹{netTotal.toFixed(2)}</span>
                             </div>
                           </div>
                         </div>
@@ -574,7 +601,7 @@ const TableBillingModal = ({
 
                 {/* Modal Footer */}
                 {!loading && billing && (
-                  <div className="px-6 py-4 border-t border-white/10 bg-[#141414] flex justify-end gap-3 shrink-0">
+                  <div className="px-4 sm:px-6 py-4 border-t border-white/10 bg-[#141414] flex flex-wrap justify-end gap-2.5 shrink-0">
                     <button
                       type="button"
                       onClick={onClose}
@@ -594,7 +621,7 @@ const TableBillingModal = ({
                       whileTap={{ scale: 0.97 }}
                       onClick={handleConfirmGenerate}
                       disabled={billing.orders.length === 0}
-                      className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all disabled:opacity-40 disabled:cursor-not-allowed uppercase tracking-wider text-xs cursor-pointer"
+                      className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all disabled:opacity-40 disabled:cursor-not-allowed uppercase tracking-wider text-xs cursor-pointer"
                     >
                       <Receipt size={14} /> Generate Bill
                     </motion.button>
@@ -614,6 +641,8 @@ const TableBillingModal = ({
           grandTotal={netTotal}
           discountAmount={computedDiscount}
           discountReason={computedDiscount > 0 ? effectiveDiscountReason : ''}
+          taxBreakdown={settledReceipt ? settledReceipt.taxBreakdown : taxCalc.breakdown}
+          billingConfig={activeTaxConfig}
           paymentMethod={paymentMethod}
           orderType={billing.orderType}
           onlinePlatform={billing.onlinePlatform}

@@ -203,6 +203,7 @@ app.put('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffCo
 app.delete('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteStaff);
 
 // Restaurant Settings & Public Digital Receipt / Review Funnel
+app.get('/api/settings/billing-config', settingsController.getPublicBillingConfig);
 app.get('/api/settings', authenticate, authorize(['admin', 'manager']), settingsController.getSettings);
 app.put('/api/settings', authenticate, authorize('admin'), settingsController.updateSettings);
 app.get('/api/public/receipt/:sessionId', settingsController.getPublicReceipt);

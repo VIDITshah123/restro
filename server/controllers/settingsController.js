@@ -1,4 +1,5 @@
 const db = require('../db');
+const { getBillingConfig, validateAndNormalizeCharges } = require('../utils/taxConfig');
 
 const getSettings = (req, res) => {
   try {
@@ -7,7 +8,25 @@ const getSettings = (req, res) => {
     for (const r of rows) {
       settings[r.key] = r.value;
     }
-    res.json({ success: true, data: settings });
+    const billingConfig = getBillingConfig(db);
+    res.json({
+      success: true,
+      data: {
+        ...settings,
+        taxesEnabled: billingConfig.taxesEnabled,
+        charges: billingConfig.charges,
+        gstin: billingConfig.gstin
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const getPublicBillingConfig = (req, res) => {
+  try {
+    const billingConfig = getBillingConfig(db);
+    res.json({ success: true, data: billingConfig });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -20,10 +39,26 @@ const updateSettings = (req, res) => {
     'google_review_url',
     'owner_whatsapp',
     'owner_email',
-    'whatsapp_country_code'
+    'whatsapp_country_code',
+    'gstin'
   ];
 
   try {
+    let nextTaxesEnabled;
+    if (updates.taxesEnabled !== undefined) {
+      nextTaxesEnabled = updates.taxesEnabled ? 'true' : 'false';
+    } else if (updates.billing_taxes_enabled !== undefined) {
+      nextTaxesEnabled = String(updates.billing_taxes_enabled).toLowerCase() !== 'false' ? 'true' : 'false';
+    }
+
+    let nextChargesJson;
+    if (updates.charges !== undefined || updates.billing_charges_config !== undefined) {
+      const raw = updates.charges !== undefined ? updates.charges : updates.billing_charges_config;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const validated = validateAndNormalizeCharges(parsed);
+      nextChargesJson = JSON.stringify(validated);
+    }
+
     const upsert = db.prepare(`
       INSERT INTO restaurant_settings (key, value, updated_at)
       VALUES (?, ?, datetime('now'))
@@ -36,15 +71,37 @@ const updateSettings = (req, res) => {
           upsert.run(k, String(updates[k]).trim());
         }
       }
+      if (nextTaxesEnabled !== undefined) {
+        upsert.run('billing_taxes_enabled', nextTaxesEnabled);
+      }
+      if (nextChargesJson !== undefined) {
+        upsert.run('billing_charges_config', nextChargesJson);
+      }
     })();
 
     const rows = db.prepare('SELECT key, value FROM restaurant_settings').all();
     const settings = {};
     for (const r of rows) settings[r.key] = r.value;
+    const billingConfig = getBillingConfig(db);
 
-    res.json({ success: true, data: settings, message: 'Settings saved successfully.' });
+    if (req.io) {
+      req.io.of('/admin').emit('settings:billingUpdated', billingConfig);
+      req.io.of('/waiter').emit('settings:billingUpdated', billingConfig);
+      req.io.of('/customer').emit('settings:billingUpdated', billingConfig);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...settings,
+        taxesEnabled: billingConfig.taxesEnabled,
+        charges: billingConfig.charges,
+        gstin: billingConfig.gstin
+      },
+      message: 'Settings saved successfully.'
+    });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.message && !err.message.includes('SQLITE') ? 400 : 500).json({ success: false, message: err.message });
   }
 };
 
@@ -93,7 +150,22 @@ const getPublicReceipt = (req, res) => {
 
     const subtotal = orders.reduce((s, o) => s + (o.subtotal_amount > 0 ? o.subtotal_amount : o.total_amount + (o.discount_amount || 0)), 0);
     const totalDiscount = orders.reduce((s, o) => s + (o.discount_amount || 0), 0);
-    const grandTotal = orders.reduce((s, o) => s + o.total_amount, 0);
+    const taxAmount = parseFloat(orders.reduce((s, o) => s + (o.tax_amount || 0), 0).toFixed(2));
+    const grandTotal = parseFloat(orders.reduce((s, o) => s + o.total_amount, 0).toFixed(2));
+
+    const mergedBreakdown = [];
+    for (const ord of orders) {
+      if (ord.tax_breakdown) {
+        try {
+          const parsed = JSON.parse(ord.tax_breakdown);
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              mergedBreakdown.push(item);
+            }
+          }
+        } catch {}
+      }
+    }
 
     res.json({
       success: true,
@@ -109,8 +181,11 @@ const getPublicReceipt = (req, res) => {
         orders,
         subtotal,
         totalDiscount,
+        taxAmount,
+        taxBreakdown: mergedBreakdown,
         grandTotal,
         restaurantName: settings.restaurant_name || 'Yummy Bites',
+        gstin: settings.gstin !== undefined ? settings.gstin : '27AAAAA1111A1Z1',
         googleReviewUrl: settings.google_review_url || '',
         existingFeedback: existingFeedback || null
       }
@@ -196,6 +271,7 @@ const submitReceiptFeedback = (req, res) => {
 
 module.exports = {
   getSettings,
+  getPublicBillingConfig,
   updateSettings,
   getPublicReceipt,
   submitReceiptFeedback

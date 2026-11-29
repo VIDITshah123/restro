@@ -52,6 +52,8 @@ const runMigrations = () => {
     ensureColumn('orders', 'discount_reason', "TEXT DEFAULT ''");
     ensureColumn('orders', 'discount_approved_by', "TEXT DEFAULT ''");
     ensureColumn('orders', 'coupon_code', "TEXT DEFAULT ''");
+    ensureColumn('orders', 'tax_amount', 'REAL DEFAULT 0');
+    ensureColumn('orders', 'tax_breakdown', "TEXT DEFAULT '[]'");
 
     ensureColumn('order_items', 'is_complimentary', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('order_items', 'comp_reason', "TEXT DEFAULT ''");

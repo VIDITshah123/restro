@@ -78,9 +78,9 @@ const CancellationLogPage = () => {
   });
 
   return (
-    <div className="min-h-full bg-[#0a0a0a] p-6 space-y-5">
+    <div className="min-h-full bg-[#0a0a0a] p-4 sm:p-6 lg:p-8 space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
             <XCircle size={20} className="text-red-400" />

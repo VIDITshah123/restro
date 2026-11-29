@@ -157,11 +157,11 @@ const ShiftClosingPage = () => {
     : null;
 
   return (
-    <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200 space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200 space-y-6">
       {/* Header */}
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-wrap justify-between items-start gap-4">
         <div>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
             Cash Register & Z-Report
           </h1>
           <p className="text-gray-500 text-xs mt-1 uppercase tracking-widest">

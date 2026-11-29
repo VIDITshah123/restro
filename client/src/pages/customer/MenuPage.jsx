@@ -27,6 +27,8 @@ const MenuPage = () => {
   const [showBillPopup, setShowBillPopup] = useState(false);
   const [billRequested, setBillRequested] = useState(false);
   const [billAmount, setBillAmount] = useState(0);
+  const [billSubtotal, setBillSubtotal] = useState(0);
+  const [billTaxBreakdown, setBillTaxBreakdown] = useState([]);
   const [billOrders, setBillOrders] = useState([]);
 
   const handleAddClick = (item) => {
@@ -73,8 +75,11 @@ const MenuPage = () => {
     if (!targetId) return;
     try {
       const res = await api.get(`/billing/${targetId}`);
-      setBillAmount(res.data?.data?.grandTotal || 0);
-      setBillOrders(res.data?.data?.orders || []);
+      const d = res.data?.data || {};
+      setBillAmount(d.grandTotal || 0);
+      setBillSubtotal(d.subtotal ?? d.grandTotal ?? 0);
+      setBillTaxBreakdown(d.taxBreakdown || []);
+      setBillOrders(d.orders || []);
     } catch {
       // Non-blocking fallback
     }
@@ -186,9 +191,15 @@ const MenuPage = () => {
       refreshLiveOrderSummary(roomTableId);
     });
 
+    socket.on('settings:billingUpdated', () => {
+      refreshLiveOrderSummary(roomTableId);
+    });
+
     socket.on('order:billed', () => {
       setBillOrders([]);
       setBillAmount(0);
+      setBillSubtotal(0);
+      setBillTaxBreakdown([]);
     });
 
     const interval = setInterval(() => refreshLiveOrderSummary(roomTableId), 15000);
@@ -714,9 +725,21 @@ const MenuPage = () => {
                           </div>
                         ))}
 
-                        <div className="border-t-2 border-white/10 rounded-xl px-2 mt-6 pt-6 flex justify-between items-center">
-                          <span className="text-lg font-serif text-gray-300 tracking-wider">Grand Total</span>
-                          <span className="text-3xl font-black text-amber-500">₹{billAmount}</span>
+                        <div className="border-t-2 border-white/10 rounded-xl px-2 mt-6 pt-4 space-y-1.5">
+                          <div className="flex justify-between text-xs text-gray-400">
+                            <span>Items Subtotal</span>
+                            <span>₹{Number(billSubtotal).toFixed(2)}</span>
+                          </div>
+                          {billTaxBreakdown.map((t, idx) => (
+                            <div key={idx} className="flex justify-between text-xs text-gray-400">
+                              <span>{t.name}{t.type === 'percent' ? ` (${t.rate}%)` : ''}</span>
+                              <span>+₹{Number(t.amount).toFixed(2)}</span>
+                            </div>
+                          ))}
+                          <div className="flex justify-between items-center pt-2">
+                            <span className="text-lg font-serif text-gray-300 tracking-wider">Grand Total</span>
+                            <span className="text-3xl font-black text-amber-500">₹{Number(billAmount).toFixed(2)}</span>
+                          </div>
                         </div>
                       </div>
 

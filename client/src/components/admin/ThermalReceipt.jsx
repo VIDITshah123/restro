@@ -1,4 +1,5 @@
 import { toISTFull } from '../../lib/utils';
+import { computeTaxesAndCharges, DEFAULT_BILLING_CONFIG } from '../../utils/taxConfig';
 
 const ThermalReceipt = ({
   tableNumber,
@@ -6,6 +7,10 @@ const ThermalReceipt = ({
   grandTotal: _grandTotal = 0,
   discountAmount = 0,
   discountReason = '',
+  taxBreakdown: providedBreakdown = null,
+  billingConfig = null,
+  restaurantName,
+  gstin,
   paymentMethod = 'Cash',
   waiterName,
   orderType,
@@ -50,10 +55,19 @@ const ThermalReceipt = ({
     const subtotal = itemsList.reduce((acc, item) => acc + (item.price * item.quantity), 0);
     const effectiveDiscount = Math.min(subtotal, parseFloat(discountAmount) || 0);
     const netSubtotal = Math.max(0, subtotal - effectiveDiscount);
-    const cgst = parseFloat((netSubtotal * 0.025).toFixed(2));
-    const sgst = parseFloat((netSubtotal * 0.025).toFixed(2));
-    const serviceCharge = (netSubtotal > 0 && effectiveOrderType === 'dine_in') ? 10.00 : 0.00;
-    const calculatedGrandTotal = netSubtotal + cgst + sgst + serviceCharge;
+
+    const activeConfig = billingConfig || DEFAULT_BILLING_CONFIG;
+    const computedTax = Array.isArray(providedBreakdown)
+      ? {
+          breakdown: providedBreakdown,
+          taxAmount: providedBreakdown.reduce((s, b) => s + (Number(b.amount) || 0), 0),
+          grandTotal: parseFloat((netSubtotal + providedBreakdown.reduce((s, b) => s + (Number(b.amount) || 0), 0)).toFixed(2))
+        }
+      : computeTaxesAndCharges(netSubtotal, effectiveOrderType, activeConfig);
+
+    const effectiveBrand = restaurantName || activeConfig.restaurantName || 'Yummy Bites';
+    const effectiveGstin = gstin !== undefined ? gstin : activeConfig.gstin;
+    const calculatedGrandTotal = computedTax.grandTotal;
 
     const receiptDate = orders[0]?.placed_at ? toISTFull(orders[0].placed_at) : toISTFull(new Date().toISOString());
 
@@ -67,9 +81,11 @@ const ThermalReceipt = ({
     return (
       <div id="print-receipt-area" className="font-mono text-black bg-white p-6 max-w-[80mm] mx-auto text-xs leading-normal">
         <div className="text-center mb-4">
-          <h1 className="text-lg font-bold tracking-wider uppercase">Yummy Bites</h1>
+          <h1 className="text-lg font-bold tracking-wider uppercase">{effectiveBrand}</h1>
           <p className="text-[10px] text-gray-700">123 Gourmet Boulevard, Tech City</p>
-          <p className="text-[10px] text-gray-700">Tel: +91 98765 43210 | GSTIN: 27AAAAA1111A1Z1</p>
+          <p className="text-[10px] text-gray-700">
+            Tel: +91 98765 43210{effectiveGstin ? ` | GSTIN: ${effectiveGstin}` : ''}
+          </p>
           <p className="my-2 border-b border-dashed border-black"></p>
           <h2 className="text-sm font-bold tracking-tight">TAX INVOICE</h2>
         </div>
@@ -165,20 +181,12 @@ const ThermalReceipt = ({
               <span>-₹{effectiveDiscount.toFixed(2)}</span>
             </div>
           )}
-          <div className="flex justify-between text-[10px] text-gray-700">
-            <span>CGST (2.5%):</span>
-            <span>₹{cgst.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between text-[10px] text-gray-700">
-            <span>SGST (2.5%):</span>
-            <span>₹{sgst.toFixed(2)}</span>
-          </div>
-          {serviceCharge > 0 && (
-            <div className="flex justify-between text-[10px] text-gray-700">
-              <span>Service Charge:</span>
-              <span>₹{serviceCharge.toFixed(2)}</span>
+          {computedTax.breakdown.map((b, idx) => (
+            <div key={idx} className="flex justify-between text-[10px] text-gray-700">
+              <span>{b.name}{b.type === 'percent' ? ` (${b.rate}%)` : ''}:</span>
+              <span>₹{Number(b.amount).toFixed(2)}</span>
             </div>
-          )}
+          ))}
           <p className="border-b border-dotted border-black/40 my-1"></p>
           <div className="flex justify-between font-bold text-sm">
             <span>GRAND TOTAL:</span>

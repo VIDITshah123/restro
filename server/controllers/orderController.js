@@ -1,6 +1,7 @@
 const db = require('../db');
 const kotService = require('../services/kotService');
 const { resolveMergedGroup } = require('./tableController');
+const { getBillingConfig, computeTaxesAndCharges } = require('../utils/taxConfig');
 
 const resolveItemStation = (menuItemId) => {
   const row = db.prepare(`
@@ -43,11 +44,14 @@ const createStationKots = ({ orderId, tableId, orderType, onlinePlatform, custom
 };
 
 const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discountValue = 0, discountReason = '', couponCode = '', approvedBy = 'Admin', paymentMethod = 'Cash', sessionId }) => {
-  if (!orderIds || orderIds.length === 0) return { subtotal: 0, discountAmount: 0, grandTotal: 0 };
+  if (!orderIds || orderIds.length === 0) {
+    return { subtotal: 0, discountAmount: 0, taxAmount: 0, taxBreakdown: [], grandTotal: 0 };
+  }
 
   const ph = orderIds.map(() => '?').join(',');
-  const orders = db.prepare(`SELECT id, total_amount, subtotal_amount FROM orders WHERE id IN (${ph})`).all(...orderIds);
+  const orders = db.prepare(`SELECT id, total_amount, subtotal_amount, order_type FROM orders WHERE id IN (${ph})`).all(...orderIds);
   const grossSubtotal = orders.reduce((s, o) => s + (o.subtotal_amount > 0 ? o.subtotal_amount : o.total_amount), 0);
+  const primaryOrderType = orders[0]?.order_type || 'dine_in';
 
   const parsedVal = Math.max(0, parseFloat(discountValue) || 0);
   let totalDiscount = 0;
@@ -59,7 +63,12 @@ const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discou
     totalDiscount = parseFloat(grossSubtotal.toFixed(2));
   }
 
+  const netSubtotal = Math.max(0, parseFloat((grossSubtotal - totalDiscount).toFixed(2)));
+  const billingConfig = getBillingConfig(db);
+  const sessionTaxes = computeTaxesAndCharges(netSubtotal, primaryOrderType, billingConfig);
+
   let remainingDiscount = totalDiscount;
+  let remainingTax = sessionTaxes.taxAmount;
   const updateStmt = db.prepare(`
     UPDATE orders
     SET status = 'billed',
@@ -73,6 +82,8 @@ const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discou
         discount_reason = ?,
         discount_approved_by = ?,
         coupon_code = ?,
+        tax_amount = ?,
+        tax_breakdown = ?,
         total_amount = ?
     WHERE id = ?
   `);
@@ -88,7 +99,21 @@ const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discou
         remainingDiscount = parseFloat((remainingDiscount - ordDiscount).toFixed(2));
       }
     }
-    const netTotal = Math.max(0, parseFloat((ordSubtotal - ordDiscount).toFixed(2)));
+    const ordNet = Math.max(0, parseFloat((ordSubtotal - ordDiscount).toFixed(2)));
+
+    let ordTax = 0;
+    if (sessionTaxes.taxAmount > 0 && netSubtotal > 0) {
+      if (idx === orders.length - 1) {
+        ordTax = parseFloat(Math.max(0, remainingTax).toFixed(2));
+      } else {
+        ordTax = parseFloat(((ordNet / netSubtotal) * sessionTaxes.taxAmount).toFixed(2));
+        remainingTax = parseFloat((remainingTax - ordTax).toFixed(2));
+      }
+    }
+
+    const ordGrandTotal = parseFloat((ordNet + ordTax).toFixed(2));
+    const ordBreakdownJson = idx === 0 ? JSON.stringify(sessionTaxes.breakdown) : '[]';
+
     updateStmt.run(
       paymentMethod || 'Cash',
       sessionId,
@@ -99,13 +124,20 @@ const applyDiscountsAndSettleOrders = ({ orderIds, discountType = 'none', discou
       totalDiscount > 0 ? discountReason.trim() : '',
       totalDiscount > 0 ? approvedBy : '',
       totalDiscount > 0 ? (couponCode || '').trim() : '',
-      netTotal,
+      ordTax,
+      ordBreakdownJson,
+      ordGrandTotal,
       ord.id
     );
   });
 
-  const grandTotal = Math.max(0, parseFloat((grossSubtotal - totalDiscount).toFixed(2)));
-  return { subtotal: parseFloat(grossSubtotal.toFixed(2)), discountAmount: totalDiscount, grandTotal };
+  return {
+    subtotal: parseFloat(grossSubtotal.toFixed(2)),
+    discountAmount: totalDiscount,
+    taxAmount: sessionTaxes.taxAmount,
+    taxBreakdown: sessionTaxes.breakdown,
+    grandTotal: sessionTaxes.grandTotal
+  };
 };
 
 const createOrder = (req, res) => {
@@ -593,8 +625,21 @@ const getBillingForTable = (req, res) => {
     order.kot_numbers = db.prepare('SELECT kot_number FROM kot WHERE order_id = ? ORDER BY id ASC').all(order.id).map(k => k.kot_number);
   }
 
-  const grandTotal = orders.reduce((sum, o) => sum + o.total_amount, 0);
-  res.json({ success: true, data: { orders, grandTotal } });
+  const subtotal = parseFloat(orders.reduce((sum, o) => sum + o.total_amount, 0).toFixed(2));
+  const billingConfig = getBillingConfig(db);
+  const effectiveOrderType = orders[0]?.order_type || (parsedTableId === 9991 ? 'takeaway' : parsedTableId === 9992 ? 'delivery' : 'dine_in');
+  const taxEstimate = computeTaxesAndCharges(subtotal, effectiveOrderType, billingConfig);
+  res.json({
+    success: true,
+    data: {
+      orders,
+      subtotal,
+      taxAmount: taxEstimate.taxAmount,
+      taxBreakdown: taxEstimate.breakdown,
+      grandTotal: taxEstimate.grandTotal,
+      billingConfig
+    }
+  });
 };
 
 // ── Billing: Bill the entire table / merged group ─────────────────────────────

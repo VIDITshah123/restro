@@ -346,10 +346,10 @@ const WaiterDashboard = () => {
       </AnimatePresence>
 
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 bg-[#0a0a0a]/95 backdrop-blur-xl border-b border-white/5 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center shadow-[0_0_12px_rgba(245,158,11,0.3)]">
+      <header className="sticky top-0 z-30 bg-[#0a0a0a]/95 backdrop-blur-xl border-b border-white/5 px-4 sm:px-6 py-3.5 sm:py-4">
+        <div className="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center shadow-[0_0_12px_rgba(245,158,11,0.3)] shrink-0">
               <UtensilsCrossed size={17} className="text-black" strokeWidth={2} />
             </div>
             <div>
@@ -360,39 +360,8 @@ const WaiterDashboard = () => {
             </div>
           </div>
 
-          {/* Tab Switcher: Tables vs Live KDS Overview */}
-          <div className="flex items-center gap-1 bg-[#141414] border border-white/10 rounded-xl p-1">
-            <button
-              onClick={() => setActiveTab('tables')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeTab === 'tables'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <TableProperties size={13} /> Tables Floor
-            </button>
-            <button
-              onClick={() => { setActiveTab('kds'); fetchLiveKdsOrders(); }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeTab === 'kds'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <Eye size={13} /> Live KDS Overview
-              {liveKdsOrders.length > 0 && (
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                  activeTab === 'kds' ? 'bg-black text-amber-400' : 'bg-amber-500/20 text-amber-400'
-                }`}>
-                  {liveKdsOrders.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Task 9: Takeaway / Delivery shortcuts if permission granted */}
+          <div className="flex items-center gap-2 sm:gap-3 order-2 sm:order-3">
+            {/* Takeaway / Delivery shortcuts (Desktop) */}
             {canPlaceTakeawayDelivery && (
               <div className="hidden md:flex items-center gap-1.5">
                 <button
@@ -412,8 +381,8 @@ const WaiterDashboard = () => {
               </div>
             )}
 
-            <div className="flex items-center gap-2.5">
-              <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${avatarColor(name)} flex items-center justify-center`}>
+            <div className="flex items-center gap-2">
+              <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${avatarColor(name)} flex items-center justify-center shrink-0`}>
                 <span className="text-white font-black text-xs">{(name || 'W').charAt(0).toUpperCase()}</span>
               </div>
               <div className="hidden sm:block text-left">
@@ -424,23 +393,72 @@ const WaiterDashboard = () => {
 
             <button
               onClick={() => setShowPinSwitch(true)}
-              className="flex items-center gap-1.5 text-xs font-bold text-amber-400 border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-bold text-amber-400 border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 sm:px-3 py-2 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
               title="Switch Shift with 4-Digit PIN"
             >
-              <KeyRound size={13} /> <span className="hidden md:inline">Switch</span>
+              <KeyRound size={13} /> <span className="hidden sm:inline">Switch</span>
             </button>
 
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-red-400 border border-white/10 hover:border-red-500/20 hover:bg-red-500/10 px-3 py-2 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-red-400 border border-white/10 hover:border-red-500/20 hover:bg-red-500/10 px-2.5 sm:px-3 py-2 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+              aria-label="Logout"
             >
               <LogOut size={13} />
+            </button>
+          </div>
+
+          {/* Tab Switcher: Tables vs Live KDS Overview (wraps cleanly full-width on mobile) */}
+          <div className="w-full sm:w-auto order-3 sm:order-2 flex items-center gap-1 bg-[#141414] border border-white/10 rounded-xl p-1 overflow-x-auto">
+            <button
+              onClick={() => setActiveTab('tables')}
+              className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'tables'
+                  ? 'bg-amber-500 text-black shadow-md'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <TableProperties size={13} /> Tables Floor
+            </button>
+            <button
+              onClick={() => { setActiveTab('kds'); fetchLiveKdsOrders(); }}
+              className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'kds'
+                  ? 'bg-amber-500 text-black shadow-md'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Eye size={13} /> Live KDS Overview
+              {liveKdsOrders.length > 0 && (
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
+                  activeTab === 'kds' ? 'bg-black text-amber-400' : 'bg-amber-500/20 text-amber-400'
+                }`}>
+                  {liveKdsOrders.length}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-6 py-8 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Mobile & Tablet Takeaway / Delivery Action Bar */}
+        {canPlaceTakeawayDelivery && (
+          <div className="md:hidden grid grid-cols-2 gap-2.5">
+            <button
+              onClick={() => openDirectOrder('takeaway')}
+              className="py-2.5 px-3 bg-[#141414] hover:bg-white/10 border border-amber-500/30 rounded-xl text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ShoppingBag size={14} /> New Takeaway
+            </button>
+            <button
+              onClick={() => openDirectOrder('delivery')}
+              className="py-2.5 px-3 bg-[#141414] hover:bg-white/10 border border-amber-500/30 rounded-xl text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Bike size={14} /> New Delivery
+            </button>
+          </div>
+        )}
 
         {/* Ready to Serve Orders Bar */}
         <AnimatePresence>
@@ -850,11 +868,27 @@ const WaiterDashboard = () => {
                     ))}
                   </div>
 
-                  <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 flex justify-between items-center">
-                    <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Total Bill Due</span>
-                    <span className="text-2xl font-black text-amber-500 font-mono">
-                      ₹{billDetails.total || billDetails.orders?.reduce((s, o) => s + o.total_amount, 0) || 0}
-                    </span>
+                  <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 space-y-1.5">
+                    {Array.isArray(billDetails.taxBreakdown) && billDetails.taxBreakdown.length > 0 && (
+                      <div className="space-y-1 pb-1.5 border-b border-amber-500/20 text-xs">
+                        <div className="flex justify-between text-gray-400">
+                          <span>Items Subtotal</span>
+                          <span className="font-mono">₹{Number(billDetails.subtotal ?? 0).toFixed(2)}</span>
+                        </div>
+                        {billDetails.taxBreakdown.map((t, idx) => (
+                          <div key={idx} className="flex justify-between text-gray-400">
+                            <span>{t.name}{t.type === 'percent' ? ` (${t.rate}%)` : ''}</span>
+                            <span className="font-mono">+₹{Number(t.amount).toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Total Bill Due</span>
+                      <span className="text-2xl font-black text-amber-500 font-mono">
+                        ₹{Number(billDetails.grandTotal ?? billDetails.total ?? billDetails.orders?.reduce((s, o) => s + o.total_amount, 0) ?? 0).toFixed(2)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-2.5">

@@ -129,6 +129,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [mobileTab, setMobileTab] = useState('menu'); // 'menu' | 'cart' on < lg screens
 
   const fetchInitialData = useCallback(async () => {
     setLoading(true);
@@ -171,6 +172,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
       } else {
         setOrderType(defaultOrderType);
       }
+      setMobileTab('menu');
       fetchInitialData();
     }
   }, [isOpen, defaultOrderType, preselectedTableId, fetchInitialData]);
@@ -385,7 +387,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 md:p-6"
+        className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-0 sm:p-4 md:p-6"
         onClick={onClose}
       >
         <motion.div
@@ -393,40 +395,71 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.95, opacity: 0, y: 15 }}
           transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-          className="bg-[#0f0f0f] border border-amber-500/20 rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.9)] max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden relative"
+          className="bg-[#0f0f0f] border border-amber-500/20 rounded-none sm:rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.9)] max-w-5xl w-full h-full sm:h-auto sm:max-h-[92vh] flex flex-col overflow-hidden relative"
           onClick={e => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="bg-[#141414] border-b border-white/5 px-6 py-5 flex justify-between items-center">
-            <div>
+          <div className="bg-[#141414] border-b border-white/5 px-4 sm:px-6 py-3.5 sm:py-5 flex justify-between items-center shrink-0 gap-3">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
-                <h2 className="text-xl font-serif font-black text-white">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
+                <h2 className="text-lg sm:text-xl font-serif font-black text-white truncate">
                   {preselectedTableId ? `Order for ${selectedTable?.table_number || `Table #${preselectedTableId}`}` : 'Create New Order'}
                 </h2>
               </div>
-              <p className="text-xs text-gray-500 uppercase tracking-widest mt-0.5">
+              <p className="text-[10px] sm:text-xs text-gray-500 uppercase tracking-widest mt-0.5 truncate">
                 {preselectedTableId
-                  ? 'Table Dining Order (Takeaway & Online Options Hidden)'
-                  : 'Admin Order Dispatch (Dine-in, Takeaway, Free Delivery)'}
+                  ? 'Table Dining Order (Dine-In)'
+                  : 'Order Dispatch (Dine-In, Takeaway, Delivery)'}
               </p>
             </div>
             <button
               onClick={onClose}
-              className="text-gray-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-full p-2 transition-colors cursor-pointer"
+              className="text-gray-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-full p-2 transition-colors cursor-pointer shrink-0"
             >
               <X size={18} />
             </button>
           </div>
 
+          {/* Mobile / Tablet 2-Tab Switcher (< lg) */}
+          <div className="lg:hidden grid grid-cols-2 gap-1.5 p-2 bg-[#111111] border-b border-white/10 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileTab('menu')}
+              className={`py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                mobileTab === 'menu'
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-white/5 text-gray-400 hover:text-white'
+              }`}
+            >
+              Browse Menu
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('cart')}
+              className={`py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                mobileTab === 'cart'
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-white/5 text-gray-400 hover:text-white'
+              }`}
+            >
+              <span>Order & Cart</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                mobileTab === 'cart' ? 'bg-black/20 text-black' : 'bg-amber-500/20 text-amber-400'
+              }`}>
+                {cartList.reduce((s, e) => s + e.quantity, 0)}
+              </span>
+            </button>
+          </div>
+
           {/* Modal Body: Left menu list, Right order details & cart */}
-          <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+          <div className="flex-1 min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
 
             {/* Left 7 cols: Menu browser */}
-            <div className="lg:col-span-7 flex flex-col border-b lg:border-b-0 lg:border-r border-white/5 h-full overflow-hidden">
+            <div className={`lg:col-span-7 ${mobileTab === 'menu' ? 'flex' : 'hidden'} lg:flex flex-col border-b lg:border-b-0 lg:border-r border-white/5 min-h-0 overflow-hidden`}>
 
               {/* Search & Categories Bar */}
-              <div className="p-4 border-b border-white/5 space-y-3 bg-[#0c0c0c]">
+              <div className="p-3 sm:p-4 border-b border-white/5 space-y-2.5 bg-[#0c0c0c] shrink-0">
                 <div className="relative">
                   <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
                   <input
@@ -434,7 +467,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                     placeholder="Search dishes or add-ons..."
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    className="w-full bg-[#161616] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-sm text-gray-200 placeholder-gray-600 outline-none focus:border-amber-500/50"
+                    className="w-full bg-[#161616] border border-white/10 rounded-xl pl-10 pr-8 py-2.5 text-sm text-gray-200 placeholder-gray-600 outline-none focus:border-amber-500/50"
                   />
                   {searchQuery && (
                     <button
@@ -446,36 +479,42 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                   )}
                 </div>
 
-                {/* Category Pills */}
-                <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                {/* Category Pills (supports string[] and object[] formats) */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
                   <button
+                    type="button"
                     onClick={() => setSelectedCategory('All')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
                       selectedCategory === 'All'
                         ? 'bg-amber-500 text-black shadow-md'
-                        : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-gray-200'
+                        : 'bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     All Items
                   </button>
-                  {categories.map(cat => (
-                    <button
-                      key={cat.id || cat.name}
-                      onClick={() => setSelectedCategory(cat.name)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
-                        selectedCategory === cat.name
-                          ? 'bg-amber-500 text-black shadow-md'
-                          : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-gray-200'
-                      }`}
-                    >
-                      {cat.name}
-                    </button>
-                  ))}
+                  {categories.map((cat, idx) => {
+                    const catName = typeof cat === 'string' ? cat : (cat?.name || '');
+                    if (!catName) return null;
+                    return (
+                      <button
+                        key={cat?.id || `${catName}-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedCategory(catName)}
+                        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+                          selectedCategory === catName
+                            ? 'bg-amber-500 text-black shadow-md'
+                            : 'bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {catName}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Dish List */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2">
                 {loading ? (
                   <div className="py-20 text-center text-gray-500 animate-pulse text-sm">
                     Loading menu dishes...
@@ -535,12 +574,26 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                   })
                 )}
               </div>
+
+              {/* Sticky Mobile Review Cart Bar (< lg) */}
+              {cartList.length > 0 && (
+                <div className="lg:hidden p-3 border-t border-white/10 bg-[#141414] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('cart')}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider flex items-center justify-between cursor-pointer shadow-lg"
+                  >
+                    <span>{cartList.reduce((s, e) => s + e.quantity, 0)} Item(s) in Order</span>
+                    <span>Review & Place · ₹{cartTotal} →</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Right 5 cols: Order Configurations, Customer & Cart Summary */}
-            <div className="lg:col-span-5 flex flex-col bg-[#0c0c0c] h-full overflow-hidden">
-              <div className="flex-1 flex flex-col h-full overflow-hidden">
-                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            <div className={`lg:col-span-5 ${mobileTab === 'cart' ? 'flex' : 'hidden'} lg:flex flex-col bg-[#0c0c0c] min-h-0 overflow-hidden`}>
+              <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
 
                   {/* Task 4: Hide Takeaway, Delivery, Online Options when table is preselected */}
                   {preselectedTableId ? (
@@ -805,34 +858,34 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
                 </div>
 
-                {/* Task 6: Modal Footer with "Place Order & Hold Table" AND "Print KOT & Hold Table" */}
-                <div className="p-4 border-t border-white/5 bg-[#121212] flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[10px] text-gray-500 uppercase tracking-widest block font-medium">Grand Total</span>
-                    <span className="text-2xl font-black text-amber-500 font-mono">₹{cartTotal}</span>
+                {/* Modal Footer — stacked neatly so action buttons never clip on any width */}
+                <div className="p-3.5 sm:p-4 border-t border-white/10 bg-[#121212] flex flex-col gap-3 shrink-0">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold">Order Subtotal</span>
+                    <span className="text-xl sm:text-2xl font-black text-amber-500 font-mono">₹{cartTotal}</span>
                   </div>
 
-                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
                     {/* Place Order & Hold Table */}
                     <button
                       type="button"
                       disabled={submitting || cartList.length === 0}
                       onClick={() => handleOrderSubmission({ printKot: false })}
-                      className="flex-1 sm:flex-none py-2.5 px-4 bg-white/10 hover:bg-white/15 text-gray-200 border border-white/10 font-bold text-xs uppercase tracking-wider rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-2.5 px-3 bg-white/10 hover:bg-white/15 text-gray-200 border border-white/10 font-bold text-xs uppercase tracking-wider rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <Check size={14} className="text-emerald-400" />
-                      {orderType === 'dine_in' ? 'Place Order & Hold' : 'Place Order'}
+                      <Check size={14} className="text-emerald-400 shrink-0" />
+                      <span>{orderType === 'dine_in' ? 'Place Order & Hold' : 'Place Order'}</span>
                     </button>
 
-                    {/* Print KOT & Hold Table (Task 6) */}
+                    {/* Print KOT & Hold Table */}
                     <button
                       type="button"
                       disabled={submitting || cartList.length === 0}
                       onClick={() => handleOrderSubmission({ printKot: true })}
-                      className="flex-1 sm:flex-none py-2.5 px-4 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black font-black text-xs uppercase tracking-wider rounded-xl shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black font-black text-xs uppercase tracking-wider rounded-xl shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <Printer size={14} strokeWidth={2.5} />
-                      Print KOT & Hold Table
+                      <Printer size={14} strokeWidth={2.5} className="shrink-0" />
+                      <span>{orderType === 'dine_in' ? 'Print KOT & Hold' : 'Print KOT & Place'}</span>
                     </button>
                   </div>
                 </div>

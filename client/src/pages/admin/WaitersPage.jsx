@@ -130,12 +130,12 @@ const WaitersPage = () => {
   const inactiveCount = waiters.length - activeCount;
 
   return (
-    <div className="p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
+    <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200">
 
       {/* Header */}
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
+      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 sm:mb-8">
         <div>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
             Waiters & Access Control
           </h1>
           <p className="text-gray-500 text-xs mt-1 uppercase tracking-widest">
@@ -152,7 +152,7 @@ const WaitersPage = () => {
       </motion.div>
 
       {/* Stats bar */}
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="grid grid-cols-3 gap-4 mb-8">
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
         <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl p-4 text-center">
           <p className="text-2xl font-black text-amber-400 font-mono">{waiters.length}</p>
           <p className="text-xs text-gray-600 uppercase tracking-widest mt-1">Total Waiters</p>
@@ -355,7 +355,7 @@ const WaitersPage = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className={labelClass}>User ID</label>
                     <input
