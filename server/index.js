@@ -191,13 +191,19 @@ app.delete('/api/reports/history/clear', authenticate, authorize('admin'), repor
 app.get('/api/reports/table/:tableId', authenticate, authorize(['admin', 'manager']), reportController.getActiveReportsByTable);
 app.patch('/api/reports/:id/resolve', authenticate, authorize(['admin', 'manager']), reportController.resolveReport);
 
-// Staff Roster & Attendance & Overtime
+// Staff Roster & Attendance & Overtime & Payroll Adjustments/Payouts
 app.get('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), staffController.getDailyAttendance);
 app.post('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), staffController.markAttendance);
+app.get('/api/staff/attendance/monthly', authenticate, authorize(['admin', 'manager']), staffController.getMonthlyAttendanceGrid);
 app.get('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), staffController.getOvertimeRecords);
 app.post('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), staffController.addOvertime);
 app.delete('/api/staff/overtime/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteOvertime);
+app.get('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), staffController.getAdjustments);
+app.post('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), staffController.addAdjustment);
+app.delete('/api/staff/adjustments/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteAdjustment);
 app.get('/api/staff/roster/summary', authenticate, authorize(['admin', 'manager']), staffController.getMonthRosterSummary);
+app.post('/api/staff/payroll/pay', authenticate, authorize('admin'), staffController.payStaffSalary);
+app.delete('/api/staff/payroll/pay/:id', authenticate, authorize('admin'), staffController.voidStaffPayout);
 app.get('/api/staff', authenticate, authorize(['admin', 'manager']), staffController.getAllStaff);
 app.post('/api/staff', authenticate, authorize(['admin', 'manager']), staffController.createStaff);
 app.get('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.getStaffById);

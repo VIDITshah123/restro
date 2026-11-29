@@ -69,6 +69,12 @@ const runMigrations = () => {
     ensureColumn('admins', 'pin_hash', "TEXT DEFAULT ''");
     ensureColumn('admins', 'name', "TEXT DEFAULT 'Admin'");
     ensureColumn('waiters', 'pin_hash', "TEXT DEFAULT ''");
+
+    // Staff Roster & Payroll Enhancements
+    ensureColumn('staff', 'default_shift', "TEXT DEFAULT 'Full Day'");
+    ensureColumn('staff', 'shift_timing', "TEXT DEFAULT '10:00 AM - 10:00 PM'");
+    ensureColumn('staff', 'weekly_off', "TEXT DEFAULT 'None'");
+    ensureColumn('staff_attendance', 'shift_label', "TEXT DEFAULT ''");
   } catch (err) {
     console.error('Column upgrade check error:', err);
   }
