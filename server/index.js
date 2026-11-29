@@ -136,6 +136,7 @@ app.post('/api/tables/transfer', authenticate, tableController.transferTableSess
 app.get('/api/tables', tableController.getTables);
 app.post('/api/tables', authenticate, authorize('admin'), tableController.createTable);
 app.get('/api/tables/:tableId', tableController.getTableById);
+app.put('/api/tables/:id', authenticate, authorize('admin'), tableController.updateTable);
 app.delete('/api/tables/:id', authenticate, authorize('admin'), tableController.deleteTable);
 app.patch('/api/tables/:id/status', authenticate, tableController.updateTableStatus);
 app.post('/api/tables/:id/unmerge', authenticate, tableController.unmergeTables);

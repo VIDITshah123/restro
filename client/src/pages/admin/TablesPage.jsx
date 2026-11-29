@@ -3,7 +3,7 @@ import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Download, Trash2, ShoppingBag, Plus, Grid3x3, Users, Layers,
-  GitMerge, X, AlertCircle, Check, Utensils, Receipt, Bell, Bike, ArrowRightLeft
+  GitMerge, X, AlertCircle, Check, Utensils, Receipt, Bell, Bike, ArrowRightLeft, Pencil
 } from 'lucide-react';
 import AppDialog, { useDialog } from '../../components/AppDialog';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
@@ -57,6 +57,13 @@ const TablesPage = () => {
   const [transferSourceTable, setTransferSourceTable] = useState(null);
   const [transferTargetId, setTransferTargetId] = useState('');
   const [transferError, setTransferError] = useState('');
+
+  // Edit Table State (Admin, only when Free)
+  const [showEditTableModal, setShowEditTableModal] = useState(false);
+  const [editingTable, setEditingTable] = useState(null);
+  const [editTableForm, setEditTableForm] = useState({ table_number: '', capacity: 4, group_id: '', custom_slug: '' });
+  const [editTableError, setEditTableError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
 
   const loadBillRequests = () => {
     try { return new Set(JSON.parse(localStorage.getItem('billRequestedTables') || '[]')); }
@@ -511,6 +518,46 @@ const TablesPage = () => {
     }
   };
 
+  const openEditTableModal = (table) => {
+    if ((table.status || 'free') !== 'free') return;
+    setEditingTable(table);
+    setEditTableForm({
+      table_number: table.table_number || '',
+      capacity: table.capacity || 4,
+      group_id: table.group_id ? String(table.group_id) : '',
+      custom_slug: ''
+    });
+    setEditTableError('');
+    setShowEditTableModal(true);
+  };
+
+  const handleUpdateTable = async (e) => {
+    e.preventDefault();
+    if (!editingTable) return;
+    setEditTableError('');
+    if (!editTableForm.table_number.trim()) {
+      setEditTableError('Table name / number is required.');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await api.put(`/tables/${editingTable.id}`, {
+        table_number: editTableForm.table_number.trim(),
+        capacity: Math.max(1, parseInt(editTableForm.capacity) || 4),
+        group_id: editTableForm.group_id ? parseInt(editTableForm.group_id) : null,
+        custom_slug: editTableForm.custom_slug.trim() || undefined
+      });
+      setShowEditTableModal(false);
+      setEditingTable(null);
+      fetchTables();
+      fetchGroups();
+    } catch (err) {
+      setEditTableError(err.response?.data?.message || 'Failed to update table.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   // Download QR
   const downloadQR = async (table) => {
     try {
@@ -865,6 +912,15 @@ const TablesPage = () => {
                     className="flex-1 bg-white/5 text-gray-400 border border-white/10 font-medium text-xs py-2 rounded-xl hover:bg-white/10 hover:text-gray-200 transition-colors flex items-center justify-center gap-1 cursor-pointer">
                     <Download size={11} /> QR
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditTableModal(table)}
+                    disabled={st !== 'free' || Boolean(pendingInfo)}
+                    title={st === 'free' && !pendingInfo ? 'Edit table name, seats or group' : 'Edit allowed only when table is Free'}
+                    className="px-3 py-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 hover:bg-amber-500/20 rounded-xl transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center"
+                  >
+                    <Pencil size={12} />
+                  </button>
                   <button onClick={() => handleDeleteTable(table)}
                     className="px-3 py-2 bg-red-500/5 border border-red-500/10 text-red-400/60 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-colors cursor-pointer">
                     <Trash2 size={12} />
@@ -1101,6 +1157,139 @@ const TablesPage = () => {
         onToggleComplimentary={handleToggleComplimentary}
         settledReceipt={settledReceipt}
       />
+
+      {/* Edit Table Modal (Admin, Free tables only) */}
+      <AnimatePresence>
+        {showEditTableModal && editingTable && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setShowEditTableModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 15 }}
+              className="bg-[#0f0f0f] border border-amber-500/20 rounded-2xl p-6 w-full max-w-sm shadow-2xl"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <Pencil size={17} className="text-amber-400" />
+                  <h2 className="text-lg font-black text-white">Edit Table</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowEditTableModal(false)}
+                  className="text-gray-500 hover:text-white cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateTable} className="space-y-4">
+                <div>
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                    Table Name / Number *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editTableForm.table_number}
+                    onChange={e => setEditTableForm(f => ({ ...f, table_number: e.target.value }))}
+                    placeholder="e.g. Table 11"
+                    className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-amber-500/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                    Seating Capacity
+                  </label>
+                  <div className="grid grid-cols-4 gap-2 mb-2">
+                    {CAPACITIES.map(c => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setEditTableForm(f => ({ ...f, capacity: c }))}
+                        className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          Number(editTableForm.capacity) === c
+                            ? 'bg-amber-500 text-black border-amber-500'
+                            : 'bg-[#1a1a1a] text-gray-400 border-white/10 hover:border-white/20'
+                        }`}
+                      >
+                        {c} 👥
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editTableForm.capacity}
+                    onChange={e => setEditTableForm(f => ({ ...f, capacity: e.target.value }))}
+                    className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2 text-xs text-gray-200 font-mono outline-none focus:border-amber-500/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                    Table Group
+                  </label>
+                  <select
+                    value={editTableForm.group_id}
+                    onChange={e => setEditTableForm(f => ({ ...f, group_id: e.target.value }))}
+                    className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-amber-500/50"
+                  >
+                    <option value="">No Group</option>
+                    {groups.map(g => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                    Menu URL Slug (Optional Override)
+                  </label>
+                  <input
+                    type="text"
+                    value={editTableForm.custom_slug}
+                    onChange={e => setEditTableForm(f => ({ ...f, custom_slug: e.target.value.toLowerCase().replace(/[^a-z0-9-_]/g, '-') }))}
+                    placeholder={(() => {
+                      const gName = groups.find(g => String(g.id) === String(editTableForm.group_id))?.name || '';
+                      const tNum = editTableForm.table_number || 'table';
+                      return `${gName ? gName.toLowerCase().replace(/\s+/g, '-') + '-' : ''}${tNum.toLowerCase().replace(/\s+/g, '-')}`;
+                    })()}
+                    className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-2 text-xs font-mono text-amber-400 outline-none focus:border-amber-500/50 placeholder:text-gray-600"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">Leave blank to auto-generate QR link from Group + Table Name.</p>
+                </div>
+
+                {editTableError && (
+                  <div className="flex items-center gap-2 text-red-400 text-xs bg-red-500/10 border border-red-500/20 rounded-xl p-3">
+                    <AlertCircle size={13} className="shrink-0" /> {editTableError}
+                  </div>
+                )}
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEditTableModal(false)}
+                    className="flex-1 py-2.5 border border-white/10 text-gray-400 rounded-xl text-sm font-bold hover:bg-white/5 cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editSaving}
+                    className="flex-1 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black rounded-xl text-sm cursor-pointer disabled:opacity-60"
+                  >
+                    {editSaving ? 'Saving...' : 'Save Table'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Transfer Table Session Modal */}
       <AnimatePresence>

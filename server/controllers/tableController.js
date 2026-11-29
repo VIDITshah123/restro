@@ -175,6 +175,101 @@ const createTable = async (req, res) => {
   }
 };
 
+const updateTable = async (req, res) => {
+  const { id } = req.params;
+  const parsedId = parseInt(id);
+  const { table_number, capacity, group_id, custom_slug } = req.body;
+
+  if (!parsedId || parsedId === 9991 || parsedId === 9992) {
+    return res.status(400).json({ success: false, message: 'Cannot edit system order channels.' });
+  }
+  if (!table_number || !String(table_number).trim()) {
+    return res.status(400).json({ success: false, message: 'Table name / number is required.' });
+  }
+
+  try {
+    const table = db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parsedId);
+    if (!table) {
+      return res.status(404).json({ success: false, message: 'Table not found.' });
+    }
+
+    if ((table.status || 'free') !== 'free' || Number(table.is_occupied) === 1) {
+      return res.status(409).json({ success: false, message: 'Table can only be edited when its status is Free.' });
+    }
+
+    const activeOrders = db.prepare(
+      "SELECT COUNT(*) as count FROM orders WHERE table_id = ? AND is_hidden = 0 AND status NOT IN ('billed', 'cancelled')"
+    ).get(parsedId);
+    if (activeOrders.count > 0) {
+      return res.status(409).json({ success: false, message: 'Cannot edit table while it has active unbilled orders.' });
+    }
+
+    const nextGroupId = group_id !== undefined ? (group_id ? parseInt(group_id) : null) : table.group_id;
+    const isMerged = Boolean(table.merged_with_id) ||
+      Boolean(db.prepare('SELECT id FROM tables WHERE merged_with_id = ? AND COALESCE(is_deleted, 0) = 0 LIMIT 1').get(parsedId));
+    if (isMerged && (table.group_id || null) !== (nextGroupId || null)) {
+      return res.status(409).json({ success: false, message: 'Unmerge this table before changing its group.' });
+    }
+
+    const cleanNumber = String(table_number).trim();
+    const dupTable = db.prepare(
+      'SELECT id FROM tables WHERE LOWER(table_number) = LOWER(?) AND id != ? AND COALESCE(is_deleted, 0) = 0'
+    ).get(cleanNumber, parsedId);
+    if (dupTable) {
+      return res.status(409).json({ success: false, message: `Table "${cleanNumber}" already exists.` });
+    }
+
+    const nextCapacity = capacity !== undefined ? Math.max(1, parseInt(capacity) || 4) : (table.capacity || 4);
+
+    let groupPrefix = '';
+    if (nextGroupId) {
+      const grp = db.prepare('SELECT id, name FROM table_groups WHERE id = ?').get(nextGroupId);
+      if (!grp) {
+        return res.status(404).json({ success: false, message: 'Selected table group does not exist.' });
+      }
+      groupPrefix = grp.name;
+    }
+
+    let slug = custom_slug !== undefined && String(custom_slug).trim() !== ''
+      ? slugify(custom_slug)
+      : slugify(`${groupPrefix ? groupPrefix + '-' : ''}${cleanNumber}`);
+    if (!slug) {
+      slug = `table-${parsedId}`;
+    }
+    const existingSlug = db.prepare('SELECT id FROM tables WHERE slug = ? AND id != ?').get(slug, parsedId);
+    if (existingSlug) {
+      slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
+    }
+
+    const host = req.get('host') || 'localhost:5173';
+    const protocol = req.protocol || 'http';
+    const menuUrl = `${protocol}://${host}/menu/${slug}`;
+    const qr_code_url = await qrcode.toDataURL(menuUrl);
+
+    db.prepare(`
+      UPDATE tables
+      SET table_number = ?, capacity = ?, group_id = ?, slug = ?, qr_code_url = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(cleanNumber, nextCapacity, nextGroupId, slug, qr_code_url, parsedId);
+
+    const updated = db.prepare(
+      'SELECT t.*, tg.name as group_name FROM tables t LEFT JOIN table_groups tg ON t.group_id = tg.id WHERE t.id = ?'
+    ).get(parsedId);
+
+    if (req.io) {
+      req.io.of('/admin').emit('table:updated', updated);
+      req.io.of('/waiter').emit('table:updated', updated);
+    }
+
+    res.json({ success: true, data: updated, message: `Table "${cleanNumber}" updated.` });
+  } catch (error) {
+    if (error.message.includes('UNIQUE')) {
+      return res.status(409).json({ success: false, message: `Table "${table_number}" or slug already exists.` });
+    }
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 const deleteTable = (req, res) => {
   const { id } = req.params;
   try {
@@ -486,6 +581,7 @@ module.exports = {
   getTables,
   getTableById,
   createTable,
+  updateTable,
   deleteTable,
   updateTableStatus,
   mergeTables,
