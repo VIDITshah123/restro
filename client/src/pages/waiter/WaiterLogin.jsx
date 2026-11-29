@@ -130,13 +130,13 @@ const WaiterLogin = () => {
 
             <form onSubmit={handleIdPassSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">User ID</label>
+                <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">User ID or Email</label>
                 <input
                   type="text"
                   value={form.userid}
                   onChange={e => setForm({ ...form, userid: e.target.value })}
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-gray-200 focus:outline-none focus:ring-1 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all placeholder:text-gray-600"
-                  placeholder="e.g. waiter01"
+                  placeholder="e.g. shahvidit15 or waiter@gmail.com"
                   required
                 />
               </div>

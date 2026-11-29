@@ -227,14 +227,15 @@ const googleWaiterLogin = async (req, res) => {
 // ── Waiter: Legacy ID/Password Login ─────────────────────────────────────────
 const waiterLogin = async (req, res) => {
   const { userid, password } = req.body;
-  if (!userid || !password) {
-    return res.status(400).json({ success: false, message: 'userid and password required' });
+  const cleanUser = String(userid || '').trim();
+  if (!cleanUser || !password) {
+    return res.status(400).json({ success: false, message: 'User ID/Email and password are required.' });
   }
-  const waiter = db.prepare('SELECT * FROM waiters WHERE (userid = ? OR LOWER(email) = LOWER(?)) AND is_active = 1').get(userid, userid);
-  if (!waiter) return res.status(401).json({ success: false, message: 'Invalid credentials or inactive account' });
+  const waiter = db.prepare('SELECT * FROM waiters WHERE (LOWER(userid) = LOWER(?) OR LOWER(email) = LOWER(?)) AND is_active = 1').get(cleanUser, cleanUser);
+  if (!waiter) return res.status(401).json({ success: false, message: 'Invalid User ID/Email or inactive account.' });
 
   const isMatch = await bcrypt.compare(password, waiter.password_hash);
-  if (!isMatch) return res.status(401).json({ success: false, message: 'Invalid credentials' });
+  if (!isMatch) return res.status(401).json({ success: false, message: 'Invalid password.' });
 
   const permissions = {
     can_place_order: Boolean(waiter.can_place_order !== 0),

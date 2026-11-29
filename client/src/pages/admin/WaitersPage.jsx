@@ -344,11 +344,12 @@ const WaitersPage = () => {
                       required
                       type="email"
                       value={form.email}
-                      onChange={e => setForm({
-                        ...form,
-                        email: e.target.value,
-                        userid: form.userid || e.target.value.split('@')[0]
-                      })}
+                      onChange={e => setForm({ ...form, email: e.target.value })}
+                      onBlur={() => {
+                        if (!form.userid.trim() && form.email.includes('@')) {
+                          setForm(prev => ({ ...prev, userid: prev.email.split('@')[0].trim() }));
+                        }
+                      }}
                       className={`${inputClass} pl-10`}
                       placeholder="e.g. waiter.rahul@gmail.com"
                     />
@@ -368,24 +369,35 @@ const WaitersPage = () => {
                   </div>
                   <div>
                     <label className={labelClass}>Password</label>
-                    <input
-                      type="password"
-                      value={form.password}
-                      onChange={e => setForm({ ...form, password: e.target.value })}
-                      className={inputClass}
-                      placeholder="••••••"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={form.password}
+                        onChange={e => setForm({ ...form, password: e.target.value })}
+                        className={`${inputClass} pr-9`}
+                        placeholder={editingWaiter ? 'Leave blank to keep' : 'Set password'}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(v => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 cursor-pointer"
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className={labelClass}>4-Digit PIN</label>
                     <input
-                      type="password"
+                      type="text"
+                      inputMode="numeric"
                       maxLength={4}
                       pattern="\d{4}"
                       value={form.pin}
                       onChange={e => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })}
-                      className={`${inputClass} font-mono`}
-                      placeholder={editingWaiter?.has_pin ? '••••' : '1111'}
+                      className={`${inputClass} font-mono tracking-widest`}
+                      placeholder={editingWaiter?.has_pin ? 'Reset PIN' : 'e.g. 1111'}
                     />
                   </div>
                 </div>
