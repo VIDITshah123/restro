@@ -109,32 +109,34 @@ const MenuPage = () => {
       try {
         let fetchedTargetId = tableId;
         try {
-          const tableRes = await api.get(`/tables/${tableId}`);
-          if (tableRes.data?.data?.table_number) {
-            const t = tableRes.data.data;
+          const allTablesRes = await api.get('/tables');
+          const allTables = (allTablesRes.data?.data || []).filter(t => t.id !== 9991 && t.id !== 9992);
+          const matched = tableId
+            ? allTables.find(t => String(t.id) === String(tableId) || t.slug === tableId)
+            : null;
+
+          if (matched) {
+            const tableRes = await api.get(`/tables/${matched.id}`);
+            const t = tableRes.data?.data || matched;
             const effectiveId = t.primary_table_id || t.id;
             fetchedTargetId = effectiveId;
             const displayLabel = t.primary_table_number
               ? `${t.table_number} (Merged → ${t.primary_table_number})`
               : t.table_number;
             setTable(effectiveId, displayLabel);
-          } else {
+          } else if (allTables.length > 0) {
+            const firstT = allTables[0];
+            const effectiveId = firstT.merged_with_id || firstT.id;
+            const primaryT = firstT.merged_with_id ? allTables.find(x => x.id === firstT.merged_with_id) : null;
+            fetchedTargetId = effectiveId;
+            setTable(effectiveId, primaryT ? `${firstT.table_number} (Merged → ${primaryT.table_number})` : firstT.table_number);
+          } else if (tableId) {
             setTable(tableId, `Table ${tableId}`);
+          } else {
+            setTable(1, 'Menu Preview');
           }
         } catch {
-          // If specific tableId not found, try getting all tables and picking first
-          try {
-            const allTables = await api.get('/tables');
-            if (allTables.data?.data?.length > 0) {
-              const firstT = allTables.data.data[0];
-              fetchedTargetId = firstT.id;
-              setTable(firstT.id, firstT.table_number);
-            } else {
-              setTable(tableId, `Table ${tableId}`);
-            }
-          } catch {
-            setTable(tableId, `Table ${tableId}`);
-          }
+          setTable(tableId || 1, tableId ? `Table ${tableId}` : 'Menu Preview');
         }
 
         refreshLiveOrderSummary(fetchedTargetId);
@@ -211,11 +213,11 @@ const MenuPage = () => {
   }, [activeTableIdForApi]);
 
   const callStaff = () => {
-    if (!tableId) return;
+    if (!activeTableIdForApi) return;
     const confirmCall = window.confirm("Do you want to call a staff member for assistance?");
     if (confirmCall) {
       if (socketRef.current) {
-        socketRef.current.emit('help:request', { tableId });
+        socketRef.current.emit('help:request', { tableId: activeTableIdForApi });
         alert("A staff member has been notified and will assist you shortly.");
       }
     }

@@ -41,6 +41,7 @@ function App() {
       <Router>
         <Routes>
           {/* Customer Portal */}
+          <Route path="/menu" element={<MenuPage />} />
           <Route path="/menu/:tableId" element={<MenuPage />} />
           <Route path="/cart" element={<CartPage />} />
           <Route path="/order-status/:orderId" element={<OrderStatusPage />} />
@@ -84,7 +85,7 @@ function App() {
           <Route path="/waiter/login" element={<WaiterLogin />} />
           <Route path="/waiter" element={<WaiterDashboard />} />
           
-          <Route path="/" element={<Navigate to="/menu/1" />} />
+          <Route path="/" element={<Navigate to="/menu" replace />} />
         </Routes>
       </Router>
     </ErrorBoundary>
