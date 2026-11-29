@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -203,6 +203,7 @@ const AdminLayout = () => {
     { name: 'Waiters', path: '/admin/waiters', icon: Users },
     { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
     { name: 'KOT History', path: '/admin/kot-history', icon: History },
+    { name: 'KDS Displays', path: '/admin/kds', icon: Monitor },
     { name: 'Reports', path: '/admin/reports', icon: Flag },
     { name: 'Cancellations', path: '/admin/cancellations', icon: XCircle },
     { name: 'Shift / Z-Report', path: '/admin/shifts', icon: Wallet },

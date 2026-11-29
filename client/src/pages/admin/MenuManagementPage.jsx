@@ -7,6 +7,9 @@ const MenuManagementPage = () => {
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [categoryStations, setCategoryStations] = useState([]);
+  const [availableStations, setAvailableStations] = useState([
+    'Main Kitchen', 'Bar / Beverages', 'Tandoor / Grill', 'Desserts / Bakery'
+  ]);
   const [isStationModalOpen, setIsStationModalOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -44,14 +47,18 @@ const MenuManagementPage = () => {
 
   const fetchMenu = async () => {
     try {
-      const [res, catRes, stRes] = await Promise.all([
+      const [res, catRes, stRes, kdsListRes] = await Promise.all([
         api.get('/menu'),
         api.get('/menu/categories'),
-        api.get('/menu/stations')
+        api.get('/menu/stations'),
+        api.get('/kds/stations-list').catch(() => ({ data: { data: [] } }))
       ]);
       setMenu(res.data.data);
       setCategories(catRes.data.data);
       setCategoryStations(stRes.data.data || []);
+      if (Array.isArray(kdsListRes.data?.data) && kdsListRes.data.data.length > 0) {
+        setAvailableStations(kdsListRes.data.data);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -600,10 +607,9 @@ const MenuManagementPage = () => {
                   className={inputCls}
                 >
                   <option value="" className="bg-[#0f0f0f]">Inherit Category Station</option>
-                  <option value="Main Kitchen" className="bg-[#0f0f0f]">Main Kitchen</option>
-                  <option value="Bar / Beverages" className="bg-[#0f0f0f]">Bar / Beverages</option>
-                  <option value="Tandoor / Grill" className="bg-[#0f0f0f]">Tandoor / Grill</option>
-                  <option value="Desserts / Bakery" className="bg-[#0f0f0f]">Desserts / Bakery</option>
+                  {availableStations.map(stName => (
+                    <option key={stName} value={stName} className="bg-[#0f0f0f]">{stName}</option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -822,10 +828,9 @@ const MenuManagementPage = () => {
                       }}
                       className="bg-[#1a1a1a] border border-white/10 text-cyan-300 text-xs font-bold rounded-lg px-3 py-1.5 outline-none focus:border-cyan-500/50"
                     >
-                      <option value="Main Kitchen">Main Kitchen</option>
-                      <option value="Bar / Beverages">Bar / Beverages</option>
-                      <option value="Tandoor / Grill">Tandoor / Grill</option>
-                      <option value="Desserts / Bakery">Desserts / Bakery</option>
+                      {availableStations.map(stName => (
+                        <option key={stName} value={stName}>{stName}</option>
+                      ))}
                     </select>
                   </div>
                 ))

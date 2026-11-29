@@ -18,6 +18,8 @@ import ShiftClosingPage from './pages/admin/ShiftClosingPage';
 
 import KOTBoard from './pages/kitchen/KOTBoard';
 import KOTHistory from './pages/kitchen/KOTHistory';
+import KdsPinPortal from './pages/kitchen/KdsPinPortal';
+import KdsDisplayPage from './pages/kitchen/KdsDisplayPage';
 
 import WaiterDashboard from './pages/waiter/WaiterDashboard';
 import WaiterLogin from './pages/waiter/WaiterLogin';
@@ -27,6 +29,7 @@ import StaffRosterPage from './pages/admin/StaffRosterPage';
 import ReportsPage from './pages/admin/ReportsPage';
 import CancellationLogPage from './pages/admin/CancellationLogPage';
 import TaxSettingsPage from './pages/admin/TaxSettingsPage';
+import KdsManagementPage from './pages/admin/KdsManagementPage';
 
 const ProtectedRoute = ({ children, roles }) => {
   const { token, role } = useAuthStore();
@@ -63,6 +66,7 @@ function App() {
             <Route path="waiters" element={<WaitersPage />} />
             <Route path="analytics" element={<AnalyticsPage />} />
             <Route path="kot-history" element={<KOTHistory />} />
+            <Route path="kds" element={<KdsManagementPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="cancellations" element={<CancellationLogPage />} />
             <Route path="shifts" element={<ShiftClosingPage />} />
@@ -81,6 +85,11 @@ function App() {
             </ProtectedRoute>
           } />
           
+          {/* Standalone Multi-KDS PIN Portal & Station Displays */}
+          <Route path="/kds" element={<KdsPinPortal />} />
+          <Route path="/kds/pin" element={<KdsPinPortal />} />
+          <Route path="/kds/:slug" element={<KdsDisplayPage />} />
+
           {/* Waiter Portal */}
           <Route path="/waiter/login" element={<WaiterLogin />} />
           <Route path="/waiter" element={<WaiterDashboard />} />

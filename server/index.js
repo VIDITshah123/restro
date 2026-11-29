@@ -22,6 +22,7 @@ const reportController = require('./controllers/reportController');
 const staffController = require('./controllers/staffController');
 const settingsController = require('./controllers/settingsController');
 const shiftController = require('./controllers/shiftController');
+const kdsController = require('./controllers/kdsController');
 const { corsOriginValidator, enforceHttpsMiddleware } = require('./config/security');
 
 const app = express();
@@ -165,6 +166,18 @@ app.get('/api/kot', authenticate, kotController.getKot);
 app.get('/api/kot/history', authenticate, kotController.getKotHistory);
 app.patch('/api/kot/:id/status', authenticate, kotController.updateKotStatus);
 app.delete('/api/kot/history/clear', authenticate, authorize('admin'), orderController.clearKotHistory);
+
+// Multi-KDS Displays & PIN-Secured KDS Portal
+app.get('/api/kds/stations-list', authenticate, authorize(['admin', 'manager']), kdsController.getStationsList);
+app.get('/api/kds', authenticate, authorize(['admin', 'manager']), kdsController.listKdsStations);
+app.post('/api/kds', authenticate, authorize('admin'), kdsController.createKdsStation);
+app.put('/api/kds/:id', authenticate, authorize('admin'), kdsController.updateKdsStation);
+app.delete('/api/kds/:id', authenticate, authorize('admin'), kdsController.deleteKdsStation);
+app.post('/api/kds/auth/verify-pin', kdsController.verifyKdsPin);
+app.get('/api/kds/station/:slug/public-info', kdsController.getKdsPublicInfo);
+app.get('/api/kds/station/:slug/kot', kdsController.kdsAuth, kdsController.getStationKots);
+app.get('/api/kds/station/:slug/history', kdsController.kdsAuth, kdsController.getStationHistory);
+app.patch('/api/kds/station/:slug/kot/:id/status', kdsController.kdsAuth, kdsController.updateStationKotStatus);
 
 // Analytics
 app.get('/api/analytics/comprehensive', authenticate, authorize('admin'), analyticsController.getComprehensiveAnalytics);
