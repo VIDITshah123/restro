@@ -187,6 +187,7 @@ app.post('/api/billing/:tableId/request', orderController.requestBillByTable);
 app.post('/api/reports', reportController.createReport);
 app.get('/api/reports/active', authenticate, authorize(['admin', 'manager']), reportController.getActiveReports);
 app.get('/api/reports/history', authenticate, authorize(['admin', 'manager']), reportController.getReportsHistory);
+app.delete('/api/reports/history/clear', authenticate, authorize('admin'), reportController.clearReportsHistory);
 app.get('/api/reports/table/:tableId', authenticate, authorize(['admin', 'manager']), reportController.getActiveReportsByTable);
 app.patch('/api/reports/:id/resolve', authenticate, authorize(['admin', 'manager']), reportController.resolveReport);
 

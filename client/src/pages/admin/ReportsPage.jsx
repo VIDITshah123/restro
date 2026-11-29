@@ -1,8 +1,16 @@
 import React, { useEffect, useState, useRef } from 'react';
 import api from '../../api';
-import { Flag, CheckCircle, Clock, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Flag, CheckCircle, Clock, AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
+import { toISTFull } from '../../lib/utils';
+
+const parseUtcTime = (val) => {
+  if (!val) return 0;
+  const s = String(val).trim();
+  if (s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s)) return new Date(s).getTime();
+  return new Date(s.replace(' ', 'T') + 'Z').getTime();
+};
 
 const ReportsPage = () => {
   const [activeReports, setActiveReports] = useState([]);
@@ -49,6 +57,10 @@ const ReportsPage = () => {
       });
     });
 
+    socket.on('reports:historyCleared', () => {
+      setHistoryReports([]);
+    });
+
     return () => socket.disconnect();
   }, []);
 
@@ -61,33 +73,38 @@ const ReportsPage = () => {
     }
   };
 
+  const handleClearHistory = async () => {
+    if (historyReports.length === 0) return;
+    if (!window.confirm(`Permanently clear all ${historyReports.length} resolved report(s) from history? Active unread issues will remain untouched.`)) {
+      return;
+    }
+    try {
+      await api.delete('/reports/history/clear');
+      setHistoryReports([]);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to clear resolution history.');
+    }
+  };
+
   const getSortedReports = (reports) => {
     return [...reports].sort((a, b) => {
-      const dateA = new Date(a.created_at || a.placed_at);
-      const dateB = new Date(b.created_at || b.placed_at);
+      const dateA = parseUtcTime(a.created_at || a.placed_at);
+      const dateB = parseUtcTime(b.created_at || b.placed_at);
       return sortOrder === 'newest' ? dateB - dateA : dateA - dateB;
     });
   };
 
   const formatDuration = (seconds) => {
-    if (!seconds) return '< 1 min';
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    if (m === 0) return `${s}s`;
-    return `${m}m ${s}s`;
-  };
-
-  const toISTFull = (isoString) => {
-    if (!isoString) return '';
-    const date = new Date(isoString);
-    return date.toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour12: true,
-      hour: '2-digit',
-      minute: '2-digit',
-      day: '2-digit',
-      month: 'short'
-    });
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    if (total === 0) return '< 1s';
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
   };
 
   return (
@@ -121,6 +138,16 @@ const ReportsPage = () => {
             <option value="newest">Sort: Newest First</option>
             <option value="oldest">Sort: Oldest First</option>
           </select>
+
+          {activeTab === 'history' && historyReports.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearHistory}
+              className="flex items-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded-xl transition-all cursor-pointer"
+            >
+              <Trash2 size={14} /> Clear History
+            </button>
+          )}
         </div>
       </div>
 

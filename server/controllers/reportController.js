@@ -156,6 +156,15 @@ const getActiveReportsByTable = (req, res) => {
   }
 };
 
+const parseUtcMs = (dateStr) => {
+  if (!dateStr) return Date.now();
+  const s = String(dateStr).trim();
+  if (s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s)) {
+    return new Date(s).getTime();
+  }
+  return new Date(s.replace(' ', 'T') + 'Z').getTime();
+};
+
 // Resolve a report
 const resolveReport = (req, res) => {
   const { id } = req.params;
@@ -168,7 +177,7 @@ const resolveReport = (req, res) => {
     }
 
     const resolvedAt = new Date().toISOString();
-    const createdTime = new Date(report.created_at).getTime();
+    const createdTime = parseUtcMs(report.created_at);
     const resolvedTime = new Date(resolvedAt).getTime();
     const resolutionSeconds = Math.max(0, Math.floor((resolvedTime - createdTime) / 1000));
 
@@ -191,11 +200,27 @@ const resolveReport = (req, res) => {
     `).get(reportId);
 
     // Broadcast in real-time
-    req.io.of('/admin').to('admin:global').emit('report:resolved', updatedReport);
+    if (req.io) {
+      req.io.of('/admin').to('admin:global').emit('report:resolved', updatedReport);
+    }
 
     res.json({ success: true, data: updatedReport });
   } catch (err) {
     console.error('Error resolving report:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+// Clear resolved reports history (Admin only, leaves unread reports untouched)
+const clearReportsHistory = (req, res) => {
+  try {
+    const info = db.prepare("DELETE FROM customer_reports WHERE status = 'resolved'").run();
+    if (req.io) {
+      req.io.of('/admin').to('admin:global').emit('reports:historyCleared');
+    }
+    res.json({ success: true, deletedCount: info.changes, message: 'Resolution history cleared.' });
+  } catch (err) {
+    console.error('Error clearing reports history:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 };
@@ -205,5 +230,6 @@ module.exports = {
   getActiveReports,
   getReportsHistory,
   getActiveReportsByTable,
-  resolveReport
+  resolveReport,
+  clearReportsHistory
 };
