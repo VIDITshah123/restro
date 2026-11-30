@@ -1,84 +1,102 @@
 const db = require('../db');
 
-const getComprehensiveAnalytics = (req, res) => {
-  const start = req.query.start;
-  const end = req.query.end;
+const buildLocalDateFilter = (start, end, alias = '') => {
+  const col = alias ? `${alias}.placed_at` : 'placed_at';
+  const clauses = [];
+  const params = [];
 
-  let timeFilter = "AND 1=1";
-  let params = [];
-  
-  if (start && end) {
-    timeFilter = "AND placed_at >= ? AND placed_at <= ?";
-    params = [`${start} 00:00:00`, `${end} 23:59:59`];
-  } else if (start) {
-    timeFilter = "AND placed_at >= ?";
-    params = [`${start} 00:00:00`];
-  } else if (end) {
-    timeFilter = "AND placed_at <= ?";
-    params = [`${end} 23:59:59`];
+  if (start) {
+    clauses.push(`date(${col}, 'localtime') >= ?`);
+    params.push(start);
+  }
+  if (end) {
+    clauses.push(`date(${col}, 'localtime') <= ?`);
+    params.push(end);
   }
 
-  const today = new Date().toISOString().split('T')[0];
-  const startOfDay = start ? `${start} 00:00:00` : `${today} 00:00:00`;
-  const endOfDay = end ? `${end} 23:59:59` : null;
+  return {
+    sql: clauses.length ? `AND ${clauses.join(' AND ')}` : '',
+    params,
+  };
+};
+
+const getComprehensiveAnalytics = (req, res) => {
+  const start = (req.query.start || '').trim();
+  const end = (req.query.end || '').trim();
+
+  const { sql: timeFilter, params } = buildLocalDateFilter(start, end);
+  const { sql: oTimeFilter, params: oParams } = buildLocalDateFilter(start, end, 'o');
+
+  const todayRow = db.prepare("SELECT date('now', 'localtime') as d").get();
+  const todayLocal = todayRow?.d || new Date().toISOString().split('T')[0];
+  const { sql: todayFilter, params: todayParams } = buildLocalDateFilter(
+    start || todayLocal,
+    end || (start ? '' : todayLocal)
+  );
+  const { sql: oTodayFilter, params: oTodayParams } = buildLocalDateFilter(
+    start || todayLocal,
+    end || (start ? '' : todayLocal),
+    'o'
+  );
 
   try {
-    // 1. High-Level Summary (All Time / Filtered Range)
+    // 1. High-Level Summary (Filtered Range / All Time)
     const summary = db.prepare(`
-      SELECT 
+      SELECT
         COUNT(*) as totalOrders,
         COALESCE(SUM(total_amount), 0) as revenue
       FROM orders
-      WHERE is_hidden = 0 ${timeFilter}
+      WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${timeFilter}
     `).get(...params);
-    summary.avgOrderValue = summary.totalOrders > 0 ? (summary.revenue / summary.totalOrders).toFixed(2) : 0;
-
-    let todaySummaryParams = [startOfDay];
-    let todayFilter = "AND placed_at >= ?";
-    if (endOfDay) {
-      todayFilter += " AND placed_at <= ?";
-      todaySummaryParams.push(endOfDay);
-    }
+    summary.avgOrderValue = summary.totalOrders > 0
+      ? parseFloat((summary.revenue / summary.totalOrders).toFixed(2))
+      : 0;
 
     const todaySummary = db.prepare(`
-      SELECT 
+      SELECT
         COUNT(*) as totalOrders,
         COALESCE(SUM(total_amount), 0) as revenue
       FROM orders
-      WHERE is_hidden = 0 ${todayFilter}
-    `).get(...todaySummaryParams);
+      WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${todayFilter}
+    `).get(...todayParams);
 
-    // 2. Payment Method Breakdown
+    // 2. Payment Method Breakdown (respects date filter)
     const paymentBreakdown = db.prepare(`
-      SELECT payment_method, COALESCE(SUM(total_amount), 0) as revenue, COUNT(*) as orders
+      SELECT COALESCE(NULLIF(TRIM(payment_method), ''), 'Unspecified') as payment_method,
+             COALESCE(SUM(total_amount), 0) as revenue,
+             COUNT(*) as orders
       FROM orders
-      WHERE is_hidden = 0 AND status = 'billed'
-      GROUP BY payment_method
-    `).all();
+      WHERE is_hidden = 0 AND status = 'billed' ${timeFilter}
+      GROUP BY COALESCE(NULLIF(TRIM(payment_method), ''), 'Unspecified')
+      ORDER BY revenue DESC
+    `).all(...params);
 
-    // 3. Profit & Margin Tracking (All time or filtered)
+    // 3. Profit & Margin Tracking
     const profitData = db.prepare(`
-      SELECT 
+      SELECT
         COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
         COALESCE(SUM(oi.cost_price * oi.quantity), 0) as totalCost
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 AND o.status = 'billed' ${timeFilter.replace(/placed_at/g, 'o.placed_at')}
-    `).get(...params);
-    profitData.netProfit = profitData.grossSales - profitData.totalCost;
+      WHERE o.is_hidden = 0 AND o.status = 'billed'
+        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+        ${oTimeFilter}
+    `).get(...oParams);
+    profitData.netProfit = parseFloat((profitData.grossSales - profitData.totalCost).toFixed(2));
 
-    // Today Profit
     const todayProfitData = db.prepare(`
-      SELECT 
+      SELECT
         COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
         COALESCE(SUM(oi.cost_price * oi.quantity), 0) as totalCost
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 AND o.status = 'billed' ${todayFilter.replace(/placed_at/g, 'o.placed_at')}
-    `).get(...todaySummaryParams);
-    todayProfitData.netProfit = todayProfitData.grossSales - todayProfitData.totalCost;
+      WHERE o.is_hidden = 0 AND o.status = 'billed'
+        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+        ${oTodayFilter}
+    `).get(...oTodayParams);
+    todayProfitData.netProfit = parseFloat((todayProfitData.grossSales - todayProfitData.totalCost).toFixed(2));
 
     // 4. Dish Performance (Best & Least)
     const dishPerformance = db.prepare(`
@@ -86,13 +104,17 @@ const getComprehensiveAnalytics = (req, res) => {
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 ${timeFilter.replace(/placed_at/g, 'o.placed_at')}
+      WHERE o.is_hidden = 0 AND COALESCE(o.status, '') != 'cancelled'
+        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+        ${oTimeFilter}
       GROUP BY m.id
       ORDER BY total_sold DESC
-    `).all();
+    `).all(...oParams);
 
     const topDishes = dishPerformance.slice(0, 5);
-    const leastDishes = dishPerformance.slice(-5).reverse(); // bottom 5
+    const leastDishes = dishPerformance.length > 5
+      ? dishPerformance.slice(-5).reverse()
+      : [...dishPerformance].reverse();
 
     // 5. Category-wise performance
     const categoryPerformance = db.prepare(`
@@ -100,19 +122,78 @@ const getComprehensiveAnalytics = (req, res) => {
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 ${timeFilter.replace(/placed_at/g, 'o.placed_at')}
+      WHERE o.is_hidden = 0 AND COALESCE(o.status, '') != 'cancelled'
+        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+        ${oTimeFilter}
       GROUP BY m.category
       ORDER BY revenue DESC
-    `).all();
+    `).all(...oParams);
 
-    // 6. Last 7 Days Revenue
-    const revenue7Days = db.prepare(`
-      SELECT date(placed_at) as date, SUM(total_amount) as revenue
+    // 6. Daily Revenue & Order Trend (Filtered Range or Last 30 Days)
+    const dailyTrend = db.prepare(`
+      SELECT
+        date(placed_at, 'localtime') as date,
+        COUNT(*) as orders,
+        ROUND(COALESCE(SUM(total_amount), 0), 2) as revenue
       FROM orders
-      WHERE placed_at >= datetime('now', '-7 days') AND is_hidden = 0
-      GROUP BY date(placed_at)
+      WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled'
+        ${timeFilter || "AND placed_at >= datetime('now', '-30 days')"}
+      GROUP BY date(placed_at, 'localtime')
       ORDER BY date ASC
-    `).all();
+    `).all(...params);
+
+    // 7. Order Channel & Platform Breakdown (Dine-In, Takeaway, Delivery, Online)
+    const channelBreakdown = db.prepare(`
+      SELECT
+        CASE
+          WHEN is_online = 1 AND COALESCE(TRIM(online_platform), '') != '' THEN 'Online (' || TRIM(online_platform) || ')'
+          WHEN is_online = 1 THEN 'Online Order'
+          WHEN order_type = 'takeaway' THEN 'Takeaway'
+          WHEN order_type = 'delivery' THEN 'Free Home Delivery'
+          ELSE 'Dine-In'
+        END as channel,
+        COUNT(*) as orders,
+        ROUND(COALESCE(SUM(total_amount), 0), 2) as revenue,
+        ROUND(CASE WHEN COUNT(*) > 0 THEN COALESCE(SUM(total_amount), 0) / COUNT(*) ELSE 0 END, 2) as avgOrderValue
+      FROM orders
+      WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${timeFilter}
+      GROUP BY channel
+      ORDER BY revenue DESC
+    `).all(...params);
+
+    // 8. Waiter Sales Performance Leaderboard
+    const waiterLeaderboard = db.prepare(`
+      SELECT
+        w.id as waiter_id,
+        w.name as waiter_name,
+        COUNT(DISTINCT o.id) as orders_handled,
+        ROUND(COALESCE(SUM(o.total_amount), 0), 2) as total_sales,
+        ROUND(CASE WHEN COUNT(DISTINCT o.id) > 0 THEN COALESCE(SUM(o.total_amount), 0) / COUNT(DISTINCT o.id) ELSE 0 END, 2) as avg_order_value
+      FROM orders o
+      JOIN waiters w ON o.waiter_id = w.id
+      WHERE o.is_hidden = 0 AND COALESCE(o.status, '') != 'cancelled' ${oTimeFilter}
+      GROUP BY w.id, w.name
+      ORDER BY total_sales DESC
+    `).all(...oParams);
+
+    // 9. Top Performing Tables Leaderboard (Dine-In)
+    const tableLeaderboard = db.prepare(`
+      SELECT
+        t.id as table_id,
+        CASE WHEN t.is_deleted = 1 THEN t.table_number || ' (Deleted)' ELSE t.table_number END as table_number,
+        COUNT(DISTINCT o.id) as orders_count,
+        ROUND(COALESCE(SUM(o.total_amount), 0), 2) as total_revenue,
+        ROUND(CASE WHEN COUNT(DISTINCT o.id) > 0 THEN COALESCE(SUM(o.total_amount), 0) / COUNT(DISTINCT o.id) ELSE 0 END, 2) as avg_bill
+      FROM orders o
+      JOIN tables t ON o.table_id = t.id
+      WHERE o.is_hidden = 0
+        AND COALESCE(o.status, '') != 'cancelled'
+        AND COALESCE(o.order_type, 'dine_in') = 'dine_in'
+        ${oTimeFilter}
+      GROUP BY t.id, t.table_number, t.is_deleted
+      ORDER BY total_revenue DESC
+      LIMIT 10
+    `).all(...oParams);
 
     res.json({
       success: true,
@@ -125,10 +206,13 @@ const getComprehensiveAnalytics = (req, res) => {
         topDishes,
         leastDishes,
         categoryPerformance,
-        revenue7Days
+        dailyTrend,
+        revenue7Days: dailyTrend, // backwards compatibility
+        channelBreakdown,
+        waiterLeaderboard,
+        tableLeaderboard,
       }
     });
-
   } catch (error) {
     console.error(error);
     res.status(500).json({ success: false, message: 'Failed to fetch analytics' });
@@ -137,38 +221,25 @@ const getComprehensiveAnalytics = (req, res) => {
 
 const getTopDishes = (req, res) => {
   try {
-    const limit = req.query.limit ? parseInt(req.query.limit) : 10;
-    const start = req.query.start;
-    const end = req.query.end;
+    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 10;
+    const start = (req.query.start || '').trim();
+    const end = (req.query.end || '').trim();
+    const { sql: oTimeFilter, params: oParams } = buildLocalDateFilter(start, end, 'o');
 
-    let query = `
+    const query = `
       SELECT m.name, SUM(oi.quantity) as total_sold, COALESCE(SUM(oi.price * oi.quantity), 0) as revenue
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0
-    `;
-    const params = [];
-
-    if (start) {
-      query += ` AND o.placed_at >= ?`;
-      params.push(`${start} 00:00:00`);
-    }
-    if (end) {
-      // Inclusive of the end date
-      query += ` AND o.placed_at <= ?`;
-      params.push(`${end} 23:59:59`);
-    }
-
-    query += `
+      WHERE o.is_hidden = 0 AND COALESCE(o.status, '') != 'cancelled'
+        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+        ${oTimeFilter}
       GROUP BY m.id
       ORDER BY total_sold DESC
       LIMIT ?
     `;
-    params.push(limit);
 
-    const dishPerformance = db.prepare(query).all(...params);
-    
+    const dishPerformance = db.prepare(query).all(...oParams, limit);
     res.json({ success: true, data: dishPerformance });
   } catch (error) {
     console.error(error);
