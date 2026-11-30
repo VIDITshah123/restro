@@ -10,6 +10,8 @@ const selectClass = "bg-[#0f0f0f] border border-white/10 text-gray-300 text-sm r
 
 const KOTHistory = () => {
   const [kots, setKots] = useState([]);
+  const [stationsList, setStationsList] = useState([]);
+  const [stationFilter, setStationFilter] = useState('All Stations');
   const [sortOption, setSortOption] = useState('Newest First');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const { showAlert, showConfirm, dialogState, closeDialog } = useDialog();
@@ -22,8 +24,14 @@ const KOTHistory = () => {
         if (dateRange.start) params.append('start', dateRange.start);
         if (dateRange.end) params.append('end', dateRange.end);
         if (params.toString()) url += `?${params.toString()}`;
-        const res = await api.get(url);
+        const [res, stRes] = await Promise.all([
+          api.get(url),
+          api.get('/kds/stations-list').catch(() => ({ data: { data: [] } }))
+        ]);
         setKots(res.data.data);
+        if (Array.isArray(stRes.data?.data)) {
+          setStationsList(stRes.data.data);
+        }
       } catch (err) { console.error(err); }
     };
     fetchHistory();
@@ -43,7 +51,16 @@ const KOTHistory = () => {
     } catch { await showAlert('Error clearing history.', { title: 'Error', danger: true }); }
   };
 
-  const sortedKots = [...kots].sort((a, b) => {
+  const stationOptions = ['All Stations', ...Array.from(new Set([
+    ...stationsList,
+    ...kots.map(k => k.station).filter(Boolean)
+  ]))];
+
+  const filteredKots = stationFilter === 'All Stations'
+    ? kots
+    : kots.filter(k => (k.station || 'Main Kitchen') === stationFilter);
+
+  const sortedKots = [...filteredKots].sort((a, b) => {
     if (sortOption === 'Newest First') return new Date(b.generated_at) - new Date(a.generated_at);
     if (sortOption === 'Oldest First') return new Date(a.generated_at) - new Date(b.generated_at);
     if (sortOption === 'Table Name (A-Z)') return (a.table_number || '').localeCompare(b.table_number || '');
@@ -70,6 +87,9 @@ const KOTHistory = () => {
             <span className="text-gray-600 text-xs">to</span>
             <input type="date" value={dateRange.end} onChange={e => setDateRange(p => ({ ...p, end: e.target.value }))} className="text-sm bg-transparent text-gray-300 outline-none" />
           </div>
+          <select value={stationFilter} onChange={e => setStationFilter(e.target.value)} className={selectClass}>
+            {stationOptions.map(st => <option key={st} value={st}>{st}</option>)}
+          </select>
           <select value={sortOption} onChange={e => setSortOption(e.target.value)} className={selectClass}>
             <option>Newest First</option>
             <option>Oldest First</option>
@@ -120,7 +140,12 @@ const KOTHistory = () => {
                   className="hover:bg-white/[0.02] transition-colors"
                 >
                   <td className="px-6 py-4">
-                    <span className="font-black text-amber-500 font-mono text-sm">{kot.kot_number}</span>
+                    <span className="font-black text-amber-500 font-mono text-sm block">{kot.kot_number}</span>
+                    {kot.station && (
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                        {kot.station}
+                      </span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-sm font-medium">
                     <div className="flex flex-col gap-0.5 items-start">

@@ -91,23 +91,28 @@ const listKdsStations = (req, res) => {
       ORDER BY id ASC
     `).all();
 
+    const fallbackDefaultRow = db.prepare('SELECT name FROM kds_stations WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+    const defaultStationName = stations.some((s) => s.name === 'Main Kitchen')
+      ? 'Main Kitchen'
+      : (fallbackDefaultRow?.name || 'Main Kitchen');
+
     const menuItems = db.prepare(`
       SELECT m.id, m.name, m.category, m.is_veg, m.is_available,
-             COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), 'Main Kitchen') AS effective_station,
+             COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), ?) AS effective_station,
              TRIM(COALESCE(m.station, '')) AS item_station
       FROM menu_items m
       LEFT JOIN categories c ON LOWER(c.name) = LOWER(m.category)
       WHERE m.is_hidden = 0
       ORDER BY m.category ASC, m.name ASC
-    `).all();
+    `).all(defaultStationName);
 
     const kotCounts = db.prepare(`
-      SELECT COALESCE(NULLIF(TRIM(k.station), ''), 'Main Kitchen') AS station, COUNT(*) AS cnt
+      SELECT COALESCE(NULLIF(TRIM(k.station), ''), ?) AS station, COUNT(*) AS cnt
       FROM kot k
       JOIN orders o ON k.order_id = o.id
       WHERE k.status != 'served' AND o.is_hidden = 0
-      GROUP BY COALESCE(NULLIF(TRIM(k.station), ''), 'Main Kitchen')
-    `).all();
+      GROUP BY COALESCE(NULLIF(TRIM(k.station), ''), ?)
+    `).all(defaultStationName, defaultStationName);
     const countMap = new Map(kotCounts.map((r) => [r.station, r.cnt]));
 
     const configuredNames = new Set(stations.map((s) => s.name));
@@ -143,12 +148,62 @@ const listKdsStations = (req, res) => {
 
 const getStationsList = (req, res) => {
   try {
-    const custom = db.prepare('SELECT name FROM kds_stations WHERE is_active = 1 ORDER BY id ASC').all().map((r) => r.name);
-    const defaults = ['Main Kitchen', 'Bar / Beverages', 'Tandoor / Grill', 'Desserts / Bakery'];
-    const merged = Array.from(new Set([...custom, ...defaults]));
+    const activeKds = db
+      .prepare('SELECT name FROM kds_stations WHERE is_active = 1 ORDER BY id ASC')
+      .all()
+      .map((r) => r.name);
+
+    if (activeKds.length > 0) {
+      return res.json({ success: true, data: activeKds });
+    }
+
+    // Only fall back to existing KOT/item stations if Admin hasn't created any KDS yet
+    const kotStations = db
+      .prepare("SELECT DISTINCT TRIM(station) as name FROM kot WHERE COALESCE(TRIM(station), '') != ''")
+      .all()
+      .map((r) => r.name);
+    const merged = Array.from(new Set(['Main Kitchen', ...kotStations]));
     res.json({ success: true, data: merged });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const resetLegacyStations = (req, res) => {
+  try {
+    const configured = db.prepare('SELECT name FROM kds_stations WHERE is_active = 1').all().map((r) => r.name);
+    const configuredSet = new Set(configured);
+
+    let clearedDishes = 0;
+    let clearedCats = 0;
+    db.transaction(() => {
+      const items = db.prepare("SELECT id, station FROM menu_items WHERE COALESCE(TRIM(station), '') != ''").all();
+      const clearItem = db.prepare("UPDATE menu_items SET station = '', updated_at = datetime('now') WHERE id = ?");
+      for (const it of items) {
+        if (!configuredSet.has(it.station.trim())) {
+          clearItem.run(it.id);
+          clearedDishes += 1;
+        }
+      }
+
+      const cats = db.prepare("SELECT id, station FROM categories WHERE COALESCE(TRIM(station), '') != ''").all();
+      const clearCat = db.prepare("UPDATE categories SET station = '' WHERE id = ?");
+      for (const c of cats) {
+        if (!configuredSet.has(c.station.trim())) {
+          clearCat.run(c.id);
+          clearedCats += 1;
+        }
+      }
+    })();
+
+    res.json({
+      success: true,
+      clearedDishes,
+      clearedCats,
+      message: 'Unlinked legacy station assignments cleared cleanly.'
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || 'Failed to reset legacy stations.' });
   }
 };
 
@@ -313,7 +368,7 @@ const deleteKdsStation = (req, res) => {
 
     db.transaction(() => {
       db.prepare("UPDATE menu_items SET station = '' WHERE station = ?").run(existing.name);
-      db.prepare("UPDATE categories SET station = 'Main Kitchen' WHERE station = ?").run(existing.name);
+      db.prepare("UPDATE categories SET station = '' WHERE station = ?").run(existing.name);
       db.prepare('DELETE FROM kds_stations WHERE id = ?').run(id);
     })();
 
@@ -527,6 +582,7 @@ module.exports = {
   kdsAuth,
   listKdsStations,
   getStationsList,
+  resetLegacyStations,
   createKdsStation,
   updateKdsStation,
   deleteKdsStation,

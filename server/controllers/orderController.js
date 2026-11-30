@@ -5,12 +5,23 @@ const { getBillingConfig, computeTaxesAndCharges } = require('../utils/taxConfig
 
 const resolveItemStation = (menuItemId) => {
   const row = db.prepare(`
-    SELECT COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), 'Main Kitchen') as station
+    SELECT COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), '') as station
     FROM menu_items m
-    LEFT JOIN categories c ON m.category = c.name
+    LEFT JOIN categories c ON LOWER(m.category) = LOWER(c.name)
     WHERE m.id = ?
   `).get(menuItemId);
-  return row ? row.station : 'Main Kitchen';
+
+  const candidate = row ? row.station : '';
+  const activeStations = db.prepare('SELECT name FROM kds_stations WHERE is_active = 1 ORDER BY id ASC').all().map((r) => r.name);
+
+  if (activeStations.length > 0) {
+    if (candidate && activeStations.includes(candidate)) {
+      return candidate;
+    }
+    return activeStations.includes('Main Kitchen') ? 'Main Kitchen' : activeStations[0];
+  }
+
+  return candidate || 'Main Kitchen';
 };
 
 const createStationKots = ({ orderId, tableId, orderType, onlinePlatform, customerName, customerPhone, customerAddress, waiterId, itemIdStationPairs }) => {

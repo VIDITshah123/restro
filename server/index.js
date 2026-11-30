@@ -168,8 +168,9 @@ app.patch('/api/kot/:id/status', authenticate, kotController.updateKotStatus);
 app.delete('/api/kot/history/clear', authenticate, authorize('admin'), orderController.clearKotHistory);
 
 // Multi-KDS Displays & PIN-Secured KDS Portal
-app.get('/api/kds/stations-list', authenticate, authorize(['admin', 'manager']), kdsController.getStationsList);
+app.get('/api/kds/stations-list', authenticate, authorize(['admin', 'manager', 'kitchen']), kdsController.getStationsList);
 app.get('/api/kds', authenticate, authorize(['admin', 'manager']), kdsController.listKdsStations);
+app.post('/api/kds/reset-legacy-stations', authenticate, authorize('admin'), kdsController.resetLegacyStations);
 app.post('/api/kds', authenticate, authorize('admin'), kdsController.createKdsStation);
 app.put('/api/kds/:id', authenticate, authorize('admin'), kdsController.updateKdsStation);
 app.delete('/api/kds/:id', authenticate, authorize('admin'), kdsController.deleteKdsStation);

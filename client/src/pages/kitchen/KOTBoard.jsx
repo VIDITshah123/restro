@@ -273,11 +273,18 @@ const KOTBoard = () => {
   const [kots, setKots] = useState([]);
   const [filter, setFilter] = useState('all');
   const [stationFilter, setStationFilter] = useState('All Stations');
+  const [configuredStations, setConfiguredStations] = useState([]);
 
   const fetchKots = async () => {
     try {
-      const res = await api.get('/kot');
+      const [res, stRes] = await Promise.all([
+        api.get('/kot'),
+        api.get('/kds/stations-list').catch(() => ({ data: { data: [] } }))
+      ]);
       setKots(res.data.data);
+      if (Array.isArray(stRes.data?.data)) {
+        setConfiguredStations(stRes.data.data);
+      }
     } catch { }
   };
 
@@ -346,11 +353,8 @@ const KOTBoard = () => {
   };
 
   const stationNames = ['All Stations', ...Array.from(new Set([
-    'Main Kitchen',
-    'Bar / Beverages',
-    'Tandoor / Grill',
-    'Desserts / Bakery',
-    ...kots.map(k => k.station || 'Main Kitchen')
+    ...configuredStations,
+    ...kots.map(k => k.station).filter(Boolean)
   ]))];
 
   const stationScopedKots = stationFilter === 'All Stations'

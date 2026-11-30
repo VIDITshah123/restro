@@ -257,21 +257,43 @@ const KdsManagementPage = () => {
 
       {/* Unlinked Legacy Stations Banner */}
       {unlinkedStations.length > 0 && (
-        <div className="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-4 mb-6">
-          <p className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2">
-            Existing Dish Stations Without a PIN-Protected KDS:
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {unlinkedStations.map(stName => (
-              <button
-                key={stName}
-                onClick={() => openCreateModal(stName)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-bold cursor-pointer transition-colors"
-              >
-                <Plus size={12} /> Setup &quot;{stName}&quot; KDS
-              </button>
-            ))}
+        <div className="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-4 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2">
+              Existing Dish Stations Without a PIN-Protected KDS:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {unlinkedStations.map(stName => (
+                <button
+                  key={stName}
+                  onClick={() => openCreateModal(stName)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Plus size={12} /> Setup &quot;{stName}&quot; KDS
+                </button>
+              ))}
+            </div>
           </div>
+          {stations.length > 0 && (
+            <button
+              onClick={async () => {
+                const confirmed = await showConfirm(
+                  `Move dishes from unlinked stations (${unlinkedStations.join(', ')}) back to default KDS routing?`,
+                  { title: 'Reset Unlinked Stations', confirmLabel: 'Move Dishes' }
+                );
+                if (!confirmed) return;
+                try {
+                  await api.post('/kds/reset-legacy-stations');
+                  fetchKds();
+                } catch (err) {
+                  await showAlert(err.response?.data?.message || 'Failed to reset unlinked stations.', { title: 'Error', danger: true });
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-300 shrink-0 cursor-pointer transition-colors"
+            >
+              Reset Unlinked Dishes
+            </button>
+          )}
         </div>
       )}
 
