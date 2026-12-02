@@ -38,18 +38,12 @@ const getAllowedOrigins = () => {
 
 const ALLOWED_ORIGINS = getAllowedOrigins();
 
-const DEV_ORIGIN_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$/i;
-
 const corsOriginValidator = (origin, callback) => {
   // Allow same-origin / server-to-server / curl without Origin in dev only
   if (!origin) {
     return callback(null, !isProduction);
   }
   if (ALLOWED_ORIGINS.includes(origin)) {
-    return callback(null, true);
-  }
-  // In development, allow local Vite/LAN origins on any port (e.g. 5173, 5174, mobile LAN testing)
-  if (!isProduction && DEV_ORIGIN_REGEX.test(origin)) {
     return callback(null, true);
   }
   return callback(new Error(`CORS blocked for origin: ${origin}`));
