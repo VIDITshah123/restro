@@ -3,6 +3,7 @@ import api from '../../api';
 import { Flag, CheckCircle, Clock, AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
+import { bindSocketBfcache } from '../../hooks/useSocket';
 import { toISTFull } from '../../lib/utils';
 
 const parseUtcTime = (val) => {
@@ -61,7 +62,12 @@ const ReportsPage = () => {
       setHistoryReports([]);
     });
 
-    return () => socket.disconnect();
+    const unbindBfcache = bindSocketBfcache(socket, fetchReports);
+
+    return () => {
+      unbindBfcache();
+      socket.disconnect();
+    };
   }, []);
 
   const handleResolve = async (id) => {

@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../../api';
 import { motion } from 'framer-motion';
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, Tooltip,
   PieChart, Pie, Cell, CartesianGrid, AreaChart, Area
 } from 'recharts';
+import SafeChartContainer from '../../components/common/SafeChartContainer';
 import {
   Download, TrendingUp, IndianRupee, ShoppingBag, Percent,
   Calendar, Award, Grid, Layers
@@ -262,26 +263,24 @@ const AnalyticsPage = () => {
             No orders recorded for the selected date range.
           </div>
         ) : (
-          <div className="h-64 w-full min-w-0" style={{ minHeight: 256 }}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={250}>
-              <AreaChart data={dailyTrend} margin={{ top: 10, right: 15, left: -10, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="dailyRevGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.04)" />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  {...darkTooltip}
-                  formatter={(value, name) => (name === 'revenue' ? [`₹${Number(value).toLocaleString('en-IN')}`, 'Revenue'] : [value, 'Orders'])}
-                />
-                <Area type="monotone" dataKey="revenue" stroke="#f59e0b" strokeWidth={2.5} fill="url(#dailyRevGrad)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <SafeChartContainer height={256}>
+            <AreaChart data={dailyTrend} margin={{ top: 10, right: 15, left: -10, bottom: 0 }}>
+              <defs>
+                <linearGradient id="dailyRevGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.35} />
+                  <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.04)" />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
+              <Tooltip
+                {...darkTooltip}
+                formatter={(value, name) => (name === 'revenue' ? [`₹${Number(value).toLocaleString('en-IN')}`, 'Revenue'] : [value, 'Orders'])}
+              />
+              <Area type="monotone" dataKey="revenue" stroke="#f59e0b" strokeWidth={2.5} fill="url(#dailyRevGrad)" />
+            </AreaChart>
+          </SafeChartContainer>
         )}
       </SectionCard>
 
@@ -294,18 +293,16 @@ const AnalyticsPage = () => {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="h-52 w-full min-w-0" style={{ minHeight: 208 }}>
-                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200}>
-                  <PieChart>
-                    <Pie data={channelBreakdown} dataKey="revenue" nameKey="channel" cx="50%" cy="50%" innerRadius={55} outerRadius={80} paddingAngle={4}>
-                      {channelBreakdown.map((_, idx) => (
-                        <Cell key={`ch-${idx}`} fill={COLORS[idx % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
+              <SafeChartContainer height={208}>
+                <PieChart>
+                  <Pie data={channelBreakdown} dataKey="revenue" nameKey="channel" cx="50%" cy="50%" innerRadius={55} outerRadius={80} paddingAngle={4}>
+                    {channelBreakdown.map((_, idx) => (
+                      <Cell key={`ch-${idx}`} fill={COLORS[idx % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
+                </PieChart>
+              </SafeChartContainer>
               <div className="space-y-2 border-t border-white/5 pt-3 text-xs">
                 {channelBreakdown.map((ch, idx) => {
                   const pct = totalChannelRevenue > 0 ? Math.round((ch.revenue / totalChannelRevenue) * 100) : 0;
@@ -334,29 +331,27 @@ const AnalyticsPage = () => {
               No billed transactions in selected range.
             </div>
           ) : (
-            <div className="h-64 w-full min-w-0" style={{ minHeight: 256 }}>
-              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={250}>
-                <PieChart>
-                  <Pie
-                    data={data.paymentBreakdown}
-                    dataKey="revenue"
-                    nameKey="payment_method"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={90}
-                    innerRadius={45}
-                    paddingAngle={3}
-                    label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-                    labelLine={{ stroke: 'rgba(255,255,255,0.1)' }}
-                  >
-                    {data.paymentBreakdown.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
+            <SafeChartContainer height={256}>
+              <PieChart>
+                <Pie
+                  data={data.paymentBreakdown}
+                  dataKey="revenue"
+                  nameKey="payment_method"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={90}
+                  innerRadius={45}
+                  paddingAngle={3}
+                  label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
+                  labelLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+                >
+                  {data.paymentBreakdown.map((_, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
+              </PieChart>
+            </SafeChartContainer>
           )}
         </SectionCard>
       </div>
@@ -439,41 +434,37 @@ const AnalyticsPage = () => {
       {/* Existing Charts: Top Dishes, Category Revenue, Least Dishes */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <SectionCard title="Top 5 Dishes by Volume" delay={0.45}>
-          <div className="h-64 w-full min-w-0" style={{ minHeight: 256 }}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={250}>
-              <BarChart data={data.topDishes}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.04)" />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#4b5563' }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v) => v.length > 12 ? v.substring(0, 12) + '...' : v} />
-                <YAxis tick={{ fontSize: 11, fill: '#4b5563' }} axisLine={false} tickLine={false} />
-                <Tooltip {...darkTooltip} />
-                <Bar dataKey="total_sold" fill="#f59e0b" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <SafeChartContainer height={256}>
+            <BarChart data={data.topDishes}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.04)" />
+              <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#4b5563' }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v) => v.length > 12 ? v.substring(0, 12) + '...' : v} />
+              <YAxis tick={{ fontSize: 11, fill: '#4b5563' }} axisLine={false} tickLine={false} />
+              <Tooltip {...darkTooltip} />
+              <Bar dataKey="total_sold" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+            </BarChart>
+          </SafeChartContainer>
         </SectionCard>
 
         <SectionCard title="Category Revenue (₹)" delay={0.5}>
-          <div className="h-64 w-full min-w-0" style={{ minHeight: 256 }}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={250}>
-              <PieChart>
-                <Pie
-                  data={data.categoryPerformance}
-                  dataKey="revenue"
-                  nameKey="category"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={55}
-                  outerRadius={80}
-                  paddingAngle={4}
-                >
-                  {data.categoryPerformance.map((_, index) => (
-                    <Cell key={`cat-${index}`} fill={COLORS[index % COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
+          <SafeChartContainer height={256}>
+            <PieChart>
+              <Pie
+                data={data.categoryPerformance}
+                dataKey="revenue"
+                nameKey="category"
+                cx="50%"
+                cy="50%"
+                innerRadius={55}
+                outerRadius={80}
+                paddingAngle={4}
+              >
+                {data.categoryPerformance.map((_, index) => (
+                  <Cell key={`cat-${index}`} fill={COLORS[index % COLORS.length]} />
+                ))}
+              </Pie>
+              <Tooltip {...darkTooltip} formatter={(value) => `₹${Number(value).toLocaleString('en-IN')}`} />
+            </PieChart>
+          </SafeChartContainer>
         </SectionCard>
 
         <SectionCard title="Least Performing Dishes" delay={0.55}>

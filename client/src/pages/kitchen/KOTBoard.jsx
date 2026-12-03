@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useKOTSocket } from '../../hooks/useSocket';
+import { useKOTSocket, bindSocketBfcache } from '../../hooks/useSocket';
 import api from '../../api';
 import { io } from 'socket.io-client';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -341,7 +341,11 @@ const KOTBoard = () => {
     socket.on('table:transferred', () => {
       fetchKots();
     });
-    return () => socket.disconnect();
+    const unbindBfcache = bindSocketBfcache(socket, fetchKots);
+    return () => {
+      unbindBfcache();
+      socket.disconnect();
+    };
   }, []);
 
   const handleStatusUpdateLocally = (id, status) => {

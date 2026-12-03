@@ -8,6 +8,7 @@ import {
   Clock, ShieldAlert, Sparkles, Volume2, KeyRound
 } from 'lucide-react';
 import api from '../../api';
+import { bindSocketBfcache } from '../../hooks/useSocket';
 import { useAuthStore } from '../../store';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -178,7 +179,13 @@ const WaiterDashboard = () => {
     socket.on('table:merged', () => fetchTables());
     socket.on('table:unmerged', () => fetchTables());
 
+    const unbindBfcache = bindSocketBfcache(socket, () => {
+      fetchTables();
+      fetchLiveKdsOrders();
+    });
+
     return () => {
+      unbindBfcache();
       socket.disconnect();
       if (alertTimerRef.current) clearInterval(alertTimerRef.current);
     };

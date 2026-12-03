@@ -11,6 +11,7 @@ import AppDialog, { useDialog } from '../../components/AppDialog';
 import ThermalReceipt from '../../components/admin/ThermalReceipt';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
 import { io } from 'socket.io-client';
+import { bindSocketBfcache } from '../../hooks/useSocket';
 
 const STATUS_COLORS = {
   placed: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
@@ -231,10 +232,12 @@ const OrdersPage = () => {
     socket.on('order:billed', () => fetchData());
     socket.on('table:statusChanged', () => fetchData());
 
-                  const interval = setInterval(fetchData, 25000);
+                  const unbindBfcache = bindSocketBfcache(socket, fetchData);
+    const interval = setInterval(fetchData, 25000);
     return () => {
-                    clearInterval(interval);
-                  socket.disconnect();
+      unbindBfcache();
+      clearInterval(interval);
+      socket.disconnect();
     };
   }, []);
 

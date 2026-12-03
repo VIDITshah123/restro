@@ -4,30 +4,75 @@ import { useAuthStore, useOrderStore } from '../store';
 
 const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
+/**
+ * Disconnects Socket.IO before browser bfcache freeze (pagehide) and reconnects
+ * seamlessly on pageshow(persisted) so Chrome does not emit bfcache WebSocket errors.
+ */
+export const bindSocketBfcache = (socket, onRestore) => {
+  if (!socket || typeof window === 'undefined') return () => {};
+
+  const handlePageHide = () => {
+    try {
+      socket.disconnect();
+    } catch { /* ignore */ }
+  };
+
+  const handlePageShow = (e) => {
+    if (e.persisted) {
+      try {
+        socket.connect();
+      } catch { /* ignore */ }
+      if (onRestore) onRestore();
+    }
+  };
+
+  window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('pageshow', handlePageShow);
+
+  return () => {
+    window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('pageshow', handlePageShow);
+  };
+};
+
 export const useKOTSocket = (onNewKOT, onStatusUpdate) => {
   const socketRef = useRef(null);
+  const onNewRef = useRef(onNewKOT);
+  const onStatusRef = useRef(onStatusUpdate);
   const token = useAuthStore(s => s.token);
 
   useEffect(() => {
-    socketRef.current = io(`${SOCKET_URL}/kitchen`, {
+    onNewRef.current = onNewKOT;
+  }, [onNewKOT]);
+
+  useEffect(() => {
+    onStatusRef.current = onStatusUpdate;
+  }, [onStatusUpdate]);
+
+  useEffect(() => {
+    const socket = io(`${SOCKET_URL}/kitchen`, {
       auth: { token }
     });
+    socketRef.current = socket;
 
-    socketRef.current.on('kot:new', (kot) => {
-      if (onNewKOT) onNewKOT(kot);
+    socket.on('kot:new', (kot) => {
+      if (onNewRef.current) onNewRef.current(kot);
     });
 
-    socketRef.current.on('kot:statusUpdate', (update) => {
-      if (onStatusUpdate) onStatusUpdate(update);
+    socket.on('kot:statusUpdate', (update) => {
+      if (onStatusRef.current) onStatusRef.current(update);
     });
+
+    const unbindBfcache = bindSocketBfcache(socket);
 
     return () => {
-      if (socketRef.current) socketRef.current.disconnect();
+      unbindBfcache();
+      socket.disconnect();
     };
-  }, [token, onNewKOT, onStatusUpdate]);
+  }, [token]);
 
-  const updateStatus = (kotId, status) => {
-    // We emit via REST in this implementation, but can use socket too
+  const updateStatus = (_kotId, _status) => {
+    // Status updates flow through REST endpoints
   };
 
   return { updateStatus };
@@ -40,15 +85,22 @@ export const useOrderStatusSocket = (orderId) => {
   useEffect(() => {
     if (!orderId) return;
 
-    socketRef.current = io(`${SOCKET_URL}/customer`);
-    socketRef.current.emit('join:order', { orderId });
+    const socket = io(`${SOCKET_URL}/customer`);
+    socketRef.current = socket;
 
-    socketRef.current.on('kot:statusUpdate', ({ newStatus }) => {
+    const joinRoom = () => socket.emit('join:order', { orderId });
+    joinRoom();
+    socket.on('connect', joinRoom);
+
+    socket.on('kot:statusUpdate', ({ newStatus }) => {
       updateOrderStatus(newStatus);
     });
 
+    const unbindBfcache = bindSocketBfcache(socket, joinRoom);
+
     return () => {
-      if (socketRef.current) socketRef.current.disconnect();
+      unbindBfcache();
+      socket.disconnect();
     };
   }, [orderId, updateOrderStatus]);
 };

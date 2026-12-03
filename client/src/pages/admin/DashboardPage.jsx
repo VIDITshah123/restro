@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import api from '../../api';
 import { motion } from 'framer-motion';
 import { IndianRupee, ShoppingBag, TrendingUp, Sparkles } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import SafeChartContainer from '../../components/common/SafeChartContainer';
 
 const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor }) => (
   <motion.div
@@ -137,7 +138,7 @@ const DashboardPage = () => {
         </div>
         <div className="h-72 w-full min-w-0" style={{ minHeight: 288 }}>
           {peakMeta.hasData ? (
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280}>
+            <SafeChartContainer height={288}>
               <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorOrders" x1="0" y1="0" x2="0" y2="1">
@@ -151,7 +152,7 @@ const DashboardPage = () => {
                 <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'rgba(251,191,36,0.2)', strokeWidth: 1 }} />
                 <Area type="monotone" dataKey="Orders" stroke="#f59e0b" strokeWidth={2.5} fillOpacity={1} fill="url(#colorOrders)" dot={false} />
               </AreaChart>
-            </ResponsiveContainer>
+            </SafeChartContainer>
           ) : (
             <div className="h-full flex items-center justify-center border border-dashed border-white/10 rounded-xl bg-black/20 px-4">
               <div className="text-center max-w-md">

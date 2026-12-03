@@ -5,6 +5,7 @@ import api from '../../api';
 import { ShoppingCart, Receipt, X, CheckCircle, Plus, Minus, CreditCard, FileText, BellRing, Flag } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
+import { bindSocketBfcache } from '../../hooks/useSocket';
 
 const MenuPage = () => {
   const { tableId } = useParams();
@@ -179,7 +180,9 @@ const MenuPage = () => {
     const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
     const socket = io(`${SOCKET_URL}/customer`);
     socketRef.current = socket;
-    socket.emit('join:table', { tableId: roomTableId });
+    const joinTableRoom = () => socket.emit('join:table', { tableId: roomTableId });
+    joinTableRoom();
+    socket.on('connect', joinTableRoom);
 
     socket.on('kot:statusUpdate', ({ orderId, newStatus }) => {
       setBillOrders(prev => prev.map(order =>
@@ -204,9 +207,14 @@ const MenuPage = () => {
       setBillTaxBreakdown([]);
     });
 
+    const unbindBfcache = bindSocketBfcache(socket, () => {
+      joinTableRoom();
+      refreshLiveOrderSummary(roomTableId);
+    });
     const interval = setInterval(() => refreshLiveOrderSummary(roomTableId), 15000);
 
     return () => {
+      unbindBfcache();
       clearInterval(interval);
       socket.disconnect();
     };

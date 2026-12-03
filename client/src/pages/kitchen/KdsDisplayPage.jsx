@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../api';
 import { useAuthStore } from '../../store';
-import { useKOTSocket } from '../../hooks/useSocket';
+import { useKOTSocket, bindSocketBfcache } from '../../hooks/useSocket';
 import { io } from 'socket.io-client';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -326,7 +326,11 @@ const KdsDisplayPage = () => {
       );
     });
     socket.on('table:transferred', fetchKots);
-    return () => socket.disconnect();
+    const unbindBfcache = bindSocketBfcache(socket, fetchKots);
+    return () => {
+      unbindBfcache();
+      socket.disconnect();
+    };
   }, [unlocked, fetchKots]);
 
   const handleVerifyStationPin = async (e) => {

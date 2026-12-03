@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import api from '../../api';
 import { io } from 'socket.io-client';
+import { bindSocketBfcache } from '../../hooks/useSocket';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Utensils, AlertTriangle, X, Check, Plus, Trash2, Clock,
@@ -66,8 +67,10 @@ const ActiveOrdersPage = () => {
     socket.on('table:statusChanged', () => fetchActiveOrders());
     socket.on('order:itemCancelled', () => fetchActiveOrders());
 
+    const unbindBfcache = bindSocketBfcache(socket, fetchActiveOrders);
     const interval = setInterval(fetchActiveOrders, 15000);
     return () => {
+      unbindBfcache();
       clearInterval(interval);
       socket.disconnect();
     };
