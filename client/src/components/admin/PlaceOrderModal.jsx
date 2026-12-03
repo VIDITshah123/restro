@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { io } from 'socket.io-client';
 import api from '../../api';
+import { useAuthStore } from '../../store';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, ShoppingBag, Bike, Utensils, Globe, Plus, Minus,
-  Search, Check, Printer, AlertCircle, Sparkles, ChefHat
+  Search, Check, Printer, AlertCircle, Sparkles, ChefHat, Leaf
 } from 'lucide-react';
 
 const ONLINE_PLATFORMS = ['Zomato', 'Swiggy', 'MagicPin', 'Uber Eats', 'Direct Website', 'Other'];
@@ -114,8 +116,10 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   // Menu and Cart
   const [menuItems, setMenuItems] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [pureVeg, setPureVeg] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const { role } = useAuthStore();
   
   // Cart items: keyed by cartKey = `${item.id}_${sortedVariantIds.join('-')}_${notes}`
   const [cart, setCart] = useState({});
@@ -135,15 +139,38 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
     setLoading(true);
     setErrorMsg('');
     try {
-      const [tablesRes, menuRes, catRes] = await Promise.all([
+      const [tablesRes, menuRes, catRes, cfgRes] = await Promise.all([
         api.get('/tables'),
         api.get('/menu'),
-        api.get('/menu/categories')
+        api.get('/menu/categories'),
+        api.get('/settings/billing-config').catch(() => null)
       ]);
+      const nextPureVeg = Boolean(cfgRes?.data?.data?.pureVeg ?? menuRes.data?.pureVeg);
+      setPureVeg(nextPureVeg);
+
       const fetchedTables = tablesRes.data.data || [];
       setTables(fetchedTables);
-      setMenuItems(menuRes.data.data || []);
-      setCategories(catRes.data.data || []);
+      const rawItems = menuRes.data.data || [];
+      setMenuItems(nextPureVeg ? rawItems.filter(m => m.is_veg !== 0) : rawItems);
+      const nextCats = catRes.data.data || [];
+      setCategories(nextCats);
+      setSelectedCategory(prev => (prev === 'All' || nextCats.includes(prev) ? prev : 'All'));
+
+      if (nextPureVeg) {
+        setCustomizingItem(prev => (prev && prev.is_veg === 0 ? null : prev));
+        setCart(prev => {
+          const next = {};
+          let changed = false;
+          for (const [k, entry] of Object.entries(prev)) {
+            if (entry?.item?.is_veg === 0) {
+              changed = true;
+            } else {
+              next[k] = entry;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
 
       if (preselectedTableId) {
         const pre = fetchedTables.find(t => String(t.id) === String(preselectedTableId));
@@ -177,6 +204,22 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
     }
   }, [isOpen, defaultOrderType, preselectedTableId, fetchInitialData]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleConfigUpdate = () => fetchInitialData();
+    window.addEventListener('restaurantConfigUpdated', handleConfigUpdate);
+
+    const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+    const ns = role === 'waiter' ? '/waiter' : '/admin';
+    const socket = io(`${SOCKET_URL}${ns}`);
+    socket.on('settings:restaurantUpdated', handleConfigUpdate);
+
+    return () => {
+      window.removeEventListener('restaurantConfigUpdated', handleConfigUpdate);
+      socket.disconnect();
+    };
+  }, [isOpen, role, fetchInitialData]);
+
   const selectedTable = useMemo(() => {
     return tables.find(t => String(t.id) === String(selectedTableId));
   }, [tables, selectedTableId]);
@@ -184,13 +227,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   const filteredMenuItems = useMemo(() => {
     return menuItems.filter(item => {
       if (!item.is_available) return false;
+      if (pureVeg && item.is_veg === 0) return false;
       const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
       const matchesSearch = !searchQuery.trim() ||
         item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
       return matchesCat && matchesSearch;
     });
-  }, [menuItems, selectedCategory, searchQuery]);
+  }, [menuItems, selectedCategory, searchQuery, pureVeg]);
 
   // Open customization modal
   const openCustomizer = (item) => {
@@ -373,6 +417,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
       }
     } catch (err) {
       console.error('Order creation failed:', err);
+      if (err.response?.data?.code === 'PURE_VEG_BLOCKED') {
+        fetchInitialData();
+      }
       setErrorMsg(err.response?.data?.message || 'Failed to place order.');
     } finally {
       setSubmitting(false);
@@ -401,11 +448,17 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
           {/* Header */}
           <div className="bg-[#141414] border-b border-white/5 px-4 sm:px-6 py-3.5 sm:py-5 flex justify-between items-center shrink-0 gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
                 <h2 className="text-lg sm:text-xl font-serif font-black text-white truncate">
                   {preselectedTableId ? `Order for ${selectedTable?.table_number || `Table #${preselectedTableId}`}` : 'Create New Order'}
                 </h2>
+                {pureVeg && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold shrink-0">
+                    <Leaf size={10} className="text-emerald-400" />
+                    Pure Veg
+                  </span>
+                )}
               </div>
               <p className="text-[10px] sm:text-xs text-gray-500 uppercase tracking-widest mt-0.5 truncate">
                 {preselectedTableId
@@ -533,7 +586,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                            {!pureVeg && (
+                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                            )}
                             <h4 className="font-bold text-sm text-gray-100 truncate">{item.name}</h4>
                             <span className="text-xs text-amber-500/80 font-mono font-bold">₹{item.price}</span>
                           </div>
@@ -799,7 +854,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                             <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                  <span className={`w-2 h-2 rounded-full shrink-0 ${entry.item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                                  {!pureVeg && (
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${entry.item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                                  )}
                                   <span className="text-xs font-bold text-gray-200 truncate">{entry.item.name}</span>
                                 </div>
                                 {entry.selectedVariants && entry.selectedVariants.length > 0 && (
@@ -914,7 +971,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                   <div className="flex justify-between items-start border-b border-white/5 pb-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${customizingItem.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                        {!pureVeg && (
+                          <span className={`w-2.5 h-2.5 rounded-full ${customizingItem.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                        )}
                         <h3 className="font-serif font-black text-base text-gray-100">{customizingItem.name}</h3>
                       </div>
                       <p className="text-xs text-amber-500/80 font-mono mt-0.5">Base Price: ₹{customizingItem.price}</p>

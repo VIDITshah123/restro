@@ -2,6 +2,7 @@ const db = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/security');
+const { isPureVeg } = require('../utils/restaurantConfig');
 
 const toSlug = (text) =>
   String(text || '')
@@ -96,13 +97,16 @@ const listKdsStations = (req, res) => {
       ? 'Main Kitchen'
       : (fallbackDefaultRow?.name || 'Main Kitchen');
 
+    const pureVeg = isPureVeg(db);
+    const vegClause = pureVeg ? 'AND m.is_veg = 1' : '';
+
     const menuItems = db.prepare(`
       SELECT m.id, m.name, m.category, m.is_veg, m.is_available,
              COALESCE(NULLIF(TRIM(m.station), ''), NULLIF(TRIM(c.station), ''), ?) AS effective_station,
              TRIM(COALESCE(m.station, '')) AS item_station
       FROM menu_items m
       LEFT JOIN categories c ON LOWER(c.name) = LOWER(m.category)
-      WHERE m.is_hidden = 0
+      WHERE m.is_hidden = 0 ${vegClause}
       ORDER BY m.category ASC, m.name ASC
     `).all(defaultStationName);
 
@@ -334,8 +338,11 @@ const updateKdsStation = async (req, res) => {
 
       if (Array.isArray(dishIds)) {
         const targetIdSet = new Set(dishIds.map((d) => parseInt(d, 10)));
-        // Clear item-level overrides that used to point to this KDS if unchecked
-        const prevItems = db.prepare('SELECT id FROM menu_items WHERE station = ?').all(nextName);
+        const pureVeg = isPureVeg(db);
+        // Clear item-level overrides that used to point to this KDS if unchecked (preserve hidden non-veg items in Pure Veg mode)
+        const prevItems = pureVeg
+          ? db.prepare('SELECT id FROM menu_items WHERE station = ? AND is_veg = 1').all(nextName)
+          : db.prepare('SELECT id FROM menu_items WHERE station = ?').all(nextName);
         const clearStmt = db.prepare("UPDATE menu_items SET station = '', updated_at = datetime('now') WHERE id = ?");
         for (const item of prevItems) {
           if (!targetIdSet.has(item.id)) {

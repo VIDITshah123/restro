@@ -1,8 +1,8 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useSessionStore, useCartStore } from '../../store';
 import api from '../../api';
-import { ShoppingCart, Receipt, X, CheckCircle, Plus, Minus, CreditCard, FileText, BellRing, Flag } from 'lucide-react';
+import { ShoppingCart, Receipt, X, CheckCircle, Plus, Minus, CreditCard, FileText, BellRing, Flag, Leaf } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
@@ -11,12 +11,14 @@ const MenuPage = () => {
   const { tableId } = useParams();
   const navigate = useNavigate();
   const { tableId: resolvedTableId, tableNumber, setTable } = useSessionStore();
-  const { items: cartItems, addItem } = useCartStore();
+  const { items: cartItems, addItem, removeNonVegItems } = useCartStore();
 
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All');
   const [isVegOnly, setIsVegOnly] = useState(false);
+  const [pureVeg, setPureVeg] = useState(false);
+  const [cartPurgedNotice, setCartPurgedNotice] = useState(false);
   const [search, setSearch] = useState('');
 
   const [trending, setTrending] = useState([]);
@@ -105,6 +107,54 @@ const MenuPage = () => {
     }
   };
 
+  const fetchMenuCatalog = useCallback(async (overridePureVeg = null) => {
+    try {
+      const [menuRes, catRes, cfgRes] = await Promise.all([
+        api.get('/menu'),
+        api.get('/menu/categories'),
+        api.get('/settings/billing-config').catch(() => null)
+      ]);
+      const nextPureVeg = overridePureVeg !== null
+        ? Boolean(overridePureVeg)
+        : Boolean(cfgRes?.data?.data?.pureVeg ?? menuRes.data?.pureVeg);
+
+      setPureVeg(nextPureVeg);
+      if (nextPureVeg) {
+        setIsVegOnly(false);
+        setCustomizingItem(prev => (prev && prev.is_veg === 0 ? null : prev));
+        const currentCart = useCartStore.getState().items || [];
+        if (currentCart.some(i => i.is_veg === 0 || i.is_veg === false)) {
+          removeNonVegItems();
+          setCartPurgedNotice(true);
+        }
+      }
+
+      const rawMenu = menuRes.data?.data || [];
+      setMenu(nextPureVeg ? rawMenu.filter(m => m.is_veg !== 0) : rawMenu);
+
+      const nextCats = ['All', ...(catRes.data?.data || [])];
+      setCategories(nextCats);
+      setActiveCategory(prev => (nextCats.includes(prev) ? prev : 'All'));
+
+      try {
+        const trendRes = await api.get('/ai/trending');
+        setTrending(trendRes.data?.trending || []);
+      } catch {
+        setTrending([]);
+      }
+
+      try {
+        const cartItemIds = (useCartStore.getState().items || []).map(i => i.menuItemId);
+        const recRes = await api.post('/ai/recommendations', { cartItemIds });
+        setRecommendations(recRes.data?.recommendations || []);
+      } catch {
+        setRecommendations([]);
+      }
+    } catch (err) {
+      console.error('Error loading menu catalog:', err);
+    }
+  }, [removeNonVegItems]);
+
   useEffect(() => {
     const init = async () => {
       try {
@@ -141,35 +191,13 @@ const MenuPage = () => {
         }
 
         refreshLiveOrderSummary(fetchedTargetId);
-
-        const menuRes = await api.get('/menu');
-        setMenu(menuRes.data?.data || []);
-
-        const catRes = await api.get('/menu/categories');
-        setCategories(['All', ...(catRes.data?.data || [])]);
-
-        // Fetch AI trending (graceful fallback)
-        try {
-          const trendRes = await api.get('/ai/trending');
-          setTrending(trendRes.data?.trending || []);
-        } catch {
-          setTrending([]);
-        }
-
-        // Fetch AI recommendations based on session/cart (graceful fallback)
-        try {
-          const cartItemIds = cartItems.map(i => i.menuItemId);
-          const recRes = await api.post('/ai/recommendations', { cartItemIds });
-          setRecommendations(recRes.data?.recommendations || []);
-        } catch {
-          setRecommendations([]);
-        }
+        await fetchMenuCatalog();
       } catch (err) {
         console.error('Error initializing menu:', err);
       }
     };
     init();
-  }, [tableId]);
+  }, [tableId, fetchMenuCatalog]);
 
   const socketRef = useRef(null);
 
@@ -196,8 +224,19 @@ const MenuPage = () => {
       refreshLiveOrderSummary(roomTableId);
     });
 
-    socket.on('settings:billingUpdated', () => {
+    socket.on('settings:billingUpdated', (cfg) => {
       refreshLiveOrderSummary(roomTableId);
+      if (cfg && cfg.pureVeg !== undefined) {
+        fetchMenuCatalog(cfg.pureVeg);
+      }
+    });
+
+    socket.on('settings:restaurantUpdated', (payload) => {
+      fetchMenuCatalog(payload?.pureVeg ?? null);
+    });
+
+    socket.on('menu:updated', () => {
+      fetchMenuCatalog();
     });
 
     socket.on('order:billed', () => {
@@ -313,8 +352,9 @@ const MenuPage = () => {
   const cartTotal = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
   const filteredMenu = menu.filter(item => {
+    if (pureVeg && item.is_veg === 0) return false;
     if (activeCategory !== 'All' && item.category !== activeCategory) return false;
-    if (isVegOnly && item.is_veg === 0) return false;
+    if (!pureVeg && isVegOnly && item.is_veg === 0) return false;
     if (search && !item.name.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   }).sort((a, b) => {
@@ -328,7 +368,15 @@ const MenuPage = () => {
       {/* Header (Glassmorphism) */}
       <header className="sticky top-0 backdrop-blur-xl bg-[#0d0d0d]/80 border-b border-white/5 shadow-md z-50 px-5 py-4 flex justify-between items-center transition-all duration-500">
         <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }}>
-          <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">Yummy Bites</h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">Yummy Bites</h1>
+            {pureVeg && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold">
+                <Leaf size={11} className="text-emerald-400" />
+                Pure Veg
+              </span>
+            )}
+          </div>
           <p className="text-xs font-medium text-amber-500/70 uppercase tracking-widest mt-1 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.8)]"></span>
             Table {tableNumber || '...'}
@@ -361,6 +409,14 @@ const MenuPage = () => {
         </motion.div>
       </header>
 
+      {/* Cart Purge Notice when Restaurant Enables Pure Veg */}
+      {cartPurgedNotice && (
+        <div className="mx-5 mt-4 p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between gap-3">
+          <span>Pure Veg mode is active — non-veg items were removed from your cart.</span>
+          <button type="button" onClick={() => setCartPurgedNotice(false)} className="text-emerald-300 hover:text-white font-bold shrink-0">Dismiss</button>
+        </div>
+      )}
+
       {/* Search & Filters */}
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="px-5 py-6 space-y-5 relative z-10">
         <div className="relative group">
@@ -389,15 +445,17 @@ const MenuPage = () => {
               </motion.button>
             ))}
           </div>
-          <motion.label initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="flex items-center space-x-2 shrink-0 ml-4 p-2 bg-white/5 rounded-xl border border-white/10 cursor-pointer hover:bg-white/10 transition-colors">
-            <input
-              type="checkbox"
-              checked={isVegOnly}
-              onChange={() => setIsVegOnly(!isVegOnly)}
-              className="accent-green-500 w-4 h-4 cursor-pointer"
-            />
-            <span className="text-sm font-semibold text-green-500 tracking-wide">VEG</span>
-          </motion.label>
+          {!pureVeg && (
+            <motion.label initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="flex items-center space-x-2 shrink-0 ml-4 p-2 bg-white/5 rounded-xl border border-white/10 cursor-pointer hover:bg-white/10 transition-colors">
+              <input
+                type="checkbox"
+                checked={isVegOnly}
+                onChange={() => setIsVegOnly(!isVegOnly)}
+                className="accent-green-500 w-4 h-4 cursor-pointer"
+              />
+              <span className="text-sm font-semibold text-green-500 tracking-wide">VEG</span>
+            </motion.label>
+          )}
         </div>
       </motion.div>
 
@@ -408,7 +466,7 @@ const MenuPage = () => {
             <span className="text-xl">✨</span> Top Picks For You
           </h2>
           <div className="flex overflow-x-auto space-x-4 pb-4 scrollbar-hide">
-            {menu.filter(m => recommendations.includes(m.id) && (!isVegOnly || m.is_veg !== 0)).map(item => (
+            {menu.filter(m => recommendations.includes(m.id) && (!pureVeg || m.is_veg !== 0) && (!isVegOnly || m.is_veg !== 0)).map(item => (
               <motion.div
                 whileHover={{ y: -4 }}
                 whileTap={{ scale: 0.98 }}
@@ -418,7 +476,9 @@ const MenuPage = () => {
                 <div>
                   <div className="flex justify-between items-start mb-2">
                     <h3 className="font-bold text-gray-900 line-clamp-2 leading-tight pr-2">{item.name}</h3>
-                    <span className={`shrink-0 w-2.5 h-2.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'} shadow-sm mt-1`}></span>
+                    {!pureVeg && (
+                      <span className={`shrink-0 w-2.5 h-2.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'} shadow-sm mt-1`}></span>
+                    )}
                   </div>
                   <p className="text-gray-600 font-bold">₹{item.price}</p>
                 </div>
@@ -459,9 +519,11 @@ const MenuPage = () => {
                   >
                     <div className="flex-1 flex flex-col justify-center">
                       <div className="flex items-center gap-2 mb-1.5">
-                        <span className={`w-3.5 h-3.5 border rounded-sm flex items-center justify-center ${item.is_veg ? 'border-green-500' : 'border-red-500'} bg-black/50`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`}></span>
-                        </span>
+                        {!pureVeg && (
+                          <span className={`w-3.5 h-3.5 border rounded-sm flex items-center justify-center ${item.is_veg ? 'border-green-500' : 'border-red-500'} bg-black/50`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                          </span>
+                        )}
                         <h3 className="font-bold text-lg text-gray-100 leading-tight">{item.name}</h3>
                       </div>
                       <p className="text-gray-400 text-sm mb-4 line-clamp-2 leading-relaxed">{item.description}</p>
@@ -561,6 +623,10 @@ const MenuPage = () => {
                   try {
                     tags = typeof customizingItem.tags === 'string' ? JSON.parse(customizingItem.tags) : (customizingItem.tags || []);
                   } catch (e) { }
+
+                  if (pureVeg && Array.isArray(tags)) {
+                    tags = tags.filter(t => !/non[-_\s]?veg/i.test(String(t)));
+                  }
 
                   if (!tags || tags.length === 0) return null;
 

@@ -1,4 +1,5 @@
 const db = require('../db');
+const { isPureVeg } = require('../utils/restaurantConfig');
 
 // ── Get all variants for an item ──────────────────────────────────────────────
 const getVariants = (req, res) => {
@@ -35,7 +36,10 @@ const deleteVariant = (req, res) => {
 
 // ── Get full menu with variants ───────────────────────────────────────────────
 const getMenuWithVariants = (req, res) => {
-  const items = db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0 ORDER BY category, name').all();
+  const pureVeg = isPureVeg(db);
+  const items = pureVeg
+    ? db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0 AND is_veg = 1 ORDER BY category, name').all()
+    : db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0 ORDER BY category, name').all();
   const variants = db.prepare('SELECT * FROM menu_item_variants ORDER BY price ASC').all();
 
   // Attach variants to their parent items
@@ -50,7 +54,7 @@ const getMenuWithVariants = (req, res) => {
     variants: variantMap[item.id] || []
   }));
 
-  res.json({ success: true, data: result });
+  res.json({ success: true, data: result, pureVeg });
 };
 
 module.exports = { getVariants, createVariant, updateVariant, deleteVariant, getMenuWithVariants };

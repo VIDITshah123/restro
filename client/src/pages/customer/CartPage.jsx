@@ -1,37 +1,77 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCartStore, useSessionStore, useOrderStore } from '../../store';
 import api from '../../api';
 import { ArrowLeft, Plus, Minus, Trash2, ShoppingBag } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { io } from 'socket.io-client';
 
 const CartPage = () => {
   const navigate = useNavigate();
-  const { items, updateQuantity, removeItem, updateNotes, getTotal, clearCart } = useCartStore();
+  const { items, updateQuantity, removeItem, removeNonVegItems, updateNotes, getTotal, clearCart } = useCartStore();
   const { tableId } = useSessionStore();
   const { setOrder } = useOrderStore();
   const [upsells, setUpsells] = useState([]);
+  const [pureVeg, setPureVeg] = useState(false);
+  const [removedNonVegNotice, setRemovedNonVegNotice] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [customerName, setCustomerName] = useState('');
 
-  useEffect(() => {
-    const fetchUpsells = async () => {
-      if (items.length === 0) return;
-      try {
-        const itemIds = items.map(i => i.menuItemId).join(',');
-        const res = await api.get(`/ai/frequently-with?items=${itemIds}`);
-        
-        // Fetch full details of suggested items
-        const menuRes = await api.get('/menu');
-        const suggestions = res.data?.suggestions || [];
-        const suggested = (menuRes.data?.data || []).filter(m => suggestions.includes(m.id));
-        setUpsells(suggested);
-      } catch (err) {
-        console.error('Error fetching upsells:', err);
+  const syncPureVegAndUpsells = useCallback(async (overridePureVeg = null) => {
+    try {
+      const cfgRes = overridePureVeg === null
+        ? await api.get('/settings/billing-config').catch(() => null)
+        : null;
+      const nextPureVeg = overridePureVeg !== null
+        ? Boolean(overridePureVeg)
+        : Boolean(cfgRes?.data?.data?.pureVeg);
+      setPureVeg(nextPureVeg);
+
+      if (nextPureVeg) {
+        const curItems = useCartStore.getState().items || [];
+        if (curItems.some(i => i.is_veg === 0 || i.is_veg === false)) {
+          removeNonVegItems();
+          setRemovedNonVegNotice(true);
+        }
       }
+
+      const curValidItems = useCartStore.getState().items || [];
+      if (curValidItems.length === 0) {
+        setUpsells([]);
+        return;
+      }
+
+      const itemIds = curValidItems.map(i => i.menuItemId).join(',');
+      const [res, menuRes] = await Promise.all([
+        api.get(`/ai/frequently-with?items=${itemIds}`),
+        api.get('/menu')
+      ]);
+      const suggestions = res.data?.suggestions || [];
+      const effectivePure = nextPureVeg || Boolean(menuRes.data?.pureVeg);
+      if (effectivePure !== nextPureVeg) setPureVeg(effectivePure);
+      const suggested = (menuRes.data?.data || []).filter(
+        m => suggestions.includes(m.id) && (!effectivePure || m.is_veg !== 0)
+      );
+      setUpsells(suggested);
+    } catch (err) {
+      console.error('Error fetching upsells:', err);
+    }
+  }, [removeNonVegItems]);
+
+  useEffect(() => {
+    syncPureVegAndUpsells();
+  }, [items.length, syncPureVegAndUpsells]);
+
+  useEffect(() => {
+    const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+    const socket = io(`${SOCKET_URL}/customer`);
+    socket.on('settings:restaurantUpdated', (payload) => {
+      syncPureVegAndUpsells(payload?.pureVeg ?? null);
+    });
+    return () => {
+      socket.disconnect();
     };
-    fetchUpsells();
-  }, [items.length]);
+  }, [syncPureVegAndUpsells]);
 
   const placeOrder = async () => {
     if (!tableId || items.length === 0) return;
@@ -53,7 +93,13 @@ const CartPage = () => {
       setOrder(res.data.data.orderId, 'placed');
       navigate(`/order-status/${res.data.data.orderId}`);
     } catch (err) {
-      alert('Error placing order');
+      const msg = err.response?.data?.message || 'Error placing order';
+      if (err.response?.data?.code === 'PURE_VEG_BLOCKED') {
+        removeNonVegItems();
+        setPureVeg(true);
+        setRemovedNonVegNotice(true);
+      }
+      alert(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -82,6 +128,12 @@ const CartPage = () => {
       </header>
 
       <div className="p-5 space-y-4">
+        {removedNonVegNotice && (
+          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between gap-3">
+            <span>Pure Veg mode is active — non-veg items were removed from your cart.</span>
+            <button type="button" onClick={() => setRemovedNonVegNotice(false)} className="text-emerald-300 hover:text-white font-bold shrink-0">Dismiss</button>
+          </div>
+        )}
         <AnimatePresence>
           {items.map((item, idx) => (
             <motion.div 
@@ -123,7 +175,9 @@ const CartPage = () => {
                 <div key={u.id} className="min-w-[160px] bg-gradient-to-br from-white/5 to-transparent border border-white/10 rounded-2xl p-4 shrink-0 shadow-lg">
                   <div className="flex justify-between items-start mb-2">
                     <h4 className="text-sm font-bold text-gray-200 truncate pr-2">{u.name}</h4>
-                    <span className={`shrink-0 w-2 h-2 rounded-full ${u.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
+                    {!pureVeg && (
+                      <span className={`shrink-0 w-2 h-2 rounded-full ${u.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
+                    )}
                   </div>
                   <p className="text-sm font-black text-amber-500 mb-3">₹{u.price}</p>
                   <button 

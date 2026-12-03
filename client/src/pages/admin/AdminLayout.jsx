@@ -1,10 +1,11 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor, Leaf } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
+import AppDialog, { useDialog } from '../../components/AppDialog';
 
 const playChime = () => {
   try {
@@ -69,9 +70,10 @@ const playHelpAlarm = () => {
 };
 
 const AdminLayout = () => {
-  const { logout, email } = useAuthStore();
+  const { logout, email, role } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
+  const { showAlert, showConfirm, dialogState, closeDialog } = useDialog();
 
   const handleLogout = () => {
     logout();
@@ -83,8 +85,78 @@ const AdminLayout = () => {
   const [unreadReportsCount, setUnreadReportsCount] = useState(0);
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pureVeg, setPureVeg] = useState(false);
+  const [nonVegDishCount, setNonVegDishCount] = useState(0);
+  const [updatingPureVeg, setUpdatingPureVeg] = useState(false);
   const socketRef = useRef(null);
   const helpRequestsRef = useRef([]);
+
+  const fetchSettingsState = useCallback(async () => {
+    try {
+      const res = await api.get('/settings');
+      const d = res.data?.data || {};
+      const nextPureVeg = Boolean(d.pureVeg);
+      setPureVeg(nextPureVeg);
+      setNonVegDishCount(Number(d.nonVegDishCount) || 0);
+      return { pureVeg: nextPureVeg, nonVegDishCount: Number(d.nonVegDishCount) || 0 };
+    } catch (e) {
+      console.error('Error fetching restaurant settings:', e);
+      return { pureVeg, nonVegDishCount };
+    }
+  }, []);
+
+  const handleSetPureVeg = async (targetPureVeg) => {
+    if (role !== 'admin' || targetPureVeg === pureVeg || updatingPureVeg) return;
+
+    const latest = await fetchSettingsState();
+    const hiddenCount = latest.nonVegDishCount || 0;
+
+    const confirmed = targetPureVeg
+      ? await showConfirm(
+          hiddenCount > 0
+            ? `You currently have ${hiddenCount} non-veg dish${hiddenCount === 1 ? '' : 'es'} in your menu.\n\nEnabling Pure Veg mode will hide all non-veg dishes and Veg/Non-Veg options across Admin Menu, KDS Dish Assignment, Staff POS, and Customer Menu, and lock new dishes to Veg.\n\nNo dishes will be deleted — turning Pure Veg off later restores them automatically.`
+            : 'Non-veg options and Veg/Non-Veg filters will be hidden across Admin, POS, and Customer menus, and new dishes will be locked to Veg.',
+          {
+            title: 'Enable Pure Veg Mode?',
+            confirmLabel: 'Enable Pure Veg',
+            cancelLabel: 'Cancel'
+          }
+        )
+      : await showConfirm(
+          hiddenCount > 0
+            ? `Switching to Veg & Non-Veg mode will restore Veg/Non-Veg options everywhere and make ${hiddenCount} previously hidden non-veg dish${hiddenCount === 1 ? '' : 'es'} visible again.`
+            : 'Switching to Veg & Non-Veg mode will allow adding and filtering both Veg and Non-Veg dishes.',
+          {
+            title: 'Enable Veg & Non-Veg Mode?',
+            confirmLabel: 'Enable Both',
+            cancelLabel: 'Cancel'
+          }
+        );
+
+    if (!confirmed) return;
+
+    setUpdatingPureVeg(true);
+    try {
+      const res = await api.put('/settings', { pureVeg: targetPureVeg });
+      const saved = res.data?.data || {};
+      const nextPureVeg = Boolean(saved.pureVeg);
+      const nextCount = Number(saved.nonVegDishCount) || 0;
+      setPureVeg(nextPureVeg);
+      setNonVegDishCount(nextCount);
+      window.dispatchEvent(
+        new CustomEvent('restaurantConfigUpdated', {
+          detail: { pureVeg: nextPureVeg, nonVegDishCount: nextCount }
+        })
+      );
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to update restaurant food mode.', {
+        title: 'Update Failed',
+        danger: true
+      });
+    } finally {
+      setUpdatingPureVeg(false);
+    }
+  };
 
   useEffect(() => {
     helpRequestsRef.current = helpRequests;
@@ -140,6 +212,21 @@ const AdminLayout = () => {
       }
     };
     fetchActiveReportsCount();
+    fetchSettingsState();
+
+    socket.on('settings:restaurantUpdated', (payload) => {
+      if (!payload) return;
+      const nextPureVeg = Boolean(payload.pureVeg);
+      setPureVeg(nextPureVeg);
+      if (payload.nonVegDishCount !== undefined) {
+        setNonVegDishCount(Number(payload.nonVegDishCount) || 0);
+      }
+      window.dispatchEvent(
+        new CustomEvent('restaurantConfigUpdated', {
+          detail: { pureVeg: nextPureVeg, nonVegDishCount: Number(payload.nonVegDishCount) || 0 }
+        })
+      );
+    });
 
     socket.on('report:new', () => {
       setUnreadReportsCount(prev => prev + 1);
@@ -342,7 +429,40 @@ const AdminLayout = () => {
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap justify-end">
+            {/* Restaurant Diet Mode Toggle (Pure Veg vs Veg & Non-Veg) */}
+            <div
+              className="flex items-center bg-[#151515] border border-white/10 rounded-full p-0.5 shadow-inner"
+              title={role === 'admin' ? 'Set whether restaurant is Pure Veg or Veg & Non-Veg' : 'Only Admin can change restaurant mode'}
+            >
+              <button
+                type="button"
+                disabled={role !== 'admin' || updatingPureVeg}
+                onClick={() => handleSetPureVeg(true)}
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
+                  pureVeg
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                    : 'text-gray-400 hover:text-gray-200 border border-transparent'
+                } ${role !== 'admin' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                <Leaf size={12} className={pureVeg ? 'text-emerald-400' : 'text-gray-500'} />
+                <span>Pure Veg</span>
+              </button>
+              <button
+                type="button"
+                disabled={role !== 'admin' || updatingPureVeg}
+                onClick={() => handleSetPureVeg(false)}
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
+                  !pureVeg
+                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                    : 'text-gray-400 hover:text-gray-200 border border-transparent'
+                } ${role !== 'admin' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                <span className="hidden sm:inline">Veg &amp; Non-Veg</span>
+                <span className="sm:hidden">Veg + Non-Veg</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setShowPinSwitch(true)}
@@ -365,8 +485,10 @@ const AdminLayout = () => {
         </header>
 
         <div className="flex-1 overflow-auto">
-          <Outlet />
+          <Outlet context={{ pureVeg, nonVegDishCount, refreshRestaurantSettings: fetchSettingsState }} />
         </div>
+
+        <AppDialog dialogState={dialogState} closeDialog={closeDialog} />
 
         {/* Floating Help Requests Alert Panel */}
         {helpRequests.length > 0 && (

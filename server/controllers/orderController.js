@@ -2,6 +2,15 @@ const db = require('../db');
 const kotService = require('../services/kotService');
 const { resolveMergedGroup } = require('./tableController');
 const { getBillingConfig, computeTaxesAndCharges } = require('../utils/taxConfig');
+const { isPureVeg } = require('../utils/restaurantConfig');
+
+const findBlockedNonVegItems = (items) => {
+  if (!isPureVeg(db) || !Array.isArray(items) || items.length === 0) return [];
+  const ids = [...new Set(items.map(it => parseInt(it.menuItemId || it.menu_item_id || it.id, 10)).filter(Boolean))];
+  if (ids.length === 0) return [];
+  const ph = ids.map(() => '?').join(',');
+  return db.prepare(`SELECT id, name FROM menu_items WHERE id IN (${ph}) AND is_veg = 0`).all(...ids);
+};
 
 const resolveItemStation = (menuItemId) => {
   const row = db.prepare(`
@@ -170,6 +179,15 @@ const createOrder = (req, res) => {
   const effectiveWaiterId = waiterId || (req.user?.role === 'waiter' ? req.user.id : null);
 
   try {
+    const blockedNonVeg = findBlockedNonVegItems(items);
+    if (blockedNonVeg.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'PURE_VEG_BLOCKED',
+        message: `Pure Veg mode is enabled. Remove non-veg item(s): ${blockedNonVeg.map(i => i.name).join(', ')}`
+      });
+    }
+
     const maxRow = db.prepare('SELECT MAX(order_number) as max_num FROM orders WHERE is_hidden = 0').get();
     const orderNumber = (maxRow && maxRow.max_num) ? maxRow.max_num + 1 : 1;
 
@@ -917,6 +935,15 @@ const addItemsToOrder = (req, res) => {
   }
 
   try {
+    const blockedNonVeg = findBlockedNonVegItems(items);
+    if (blockedNonVeg.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'PURE_VEG_BLOCKED',
+        message: `Pure Veg mode is enabled. Remove non-veg item(s): ${blockedNonVeg.map(i => i.name).join(', ')}`
+      });
+    }
+
     const order = db.prepare(`
       SELECT o.*,
         CASE

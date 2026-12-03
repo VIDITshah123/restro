@@ -60,6 +60,9 @@ const KdsManagementPage = () => {
 
   useEffect(() => {
     fetchKds();
+    const handleConfigUpdate = () => fetchKds();
+    window.addEventListener('restaurantConfigUpdated', handleConfigUpdate);
+    return () => window.removeEventListener('restaurantConfigUpdated', handleConfigUpdate);
   }, [fetchKds]);
 
   const copyUrl = async (key, path) => {

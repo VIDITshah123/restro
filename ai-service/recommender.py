@@ -10,10 +10,27 @@ class Recommender:
         self._last_signature = None
         self._ensure_fresh()
 
+    def _is_pure_veg(self, cursor=None):
+        close_after = False
+        if cursor is None:
+            conn = self.get_db()
+            cursor = conn.cursor()
+            close_after = True
+        try:
+            cursor.execute("SELECT value FROM restaurant_settings WHERE key = 'pure_veg'")
+            row = cursor.fetchone()
+            return str(row['value']).lower() == 'true' if row else False
+        except Exception:
+            return False
+        finally:
+            if close_after:
+                conn.close()
+
     def _fetch_db_signature(self):
         conn = self.get_db()
         cursor = conn.cursor()
         try:
+            pure_veg = 1 if self._is_pure_veg(cursor) else 0
             cursor.execute("""
                 SELECT
                     (SELECT COUNT(*) FROM orders WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled') AS ord_cnt,
@@ -22,7 +39,7 @@ class Recommender:
                     (SELECT COUNT(*) FROM menu_items WHERE is_hidden = 0 AND is_available = 1) AS menu_cnt
             """)
             row = cursor.fetchone()
-            return tuple(row) if row else (0, 0, 0, 0)
+            return (tuple(row) + (pure_veg,)) if row else (0, 0, 0, 0, pure_veg)
         finally:
             conn.close()
 
@@ -36,7 +53,9 @@ class Recommender:
         conn = self.get_db()
         cursor = conn.cursor()
         try:
-            cursor.execute("""
+            pure_veg = self._is_pure_veg(cursor)
+            veg_clause = "AND m.is_veg = 1" if pure_veg else ""
+            cursor.execute(f"""
                 SELECT oi.order_id, oi.menu_item_id
                 FROM order_items oi
                 JOIN orders o ON o.id = oi.order_id
@@ -45,6 +64,7 @@ class Recommender:
                   AND COALESCE(o.status, '') != 'cancelled'
                   AND m.is_hidden = 0
                   AND m.is_available = 1
+                  {veg_clause}
             """)
             rows = cursor.fetchall()
         finally:
@@ -104,7 +124,9 @@ class Recommender:
         conn = self.get_db()
         cursor = conn.cursor()
         try:
-            cursor.execute("""
+            pure_veg = self._is_pure_veg(cursor)
+            veg_clause = "AND m.is_veg = 1" if pure_veg else ""
+            cursor.execute(f"""
                 SELECT oi.menu_item_id, SUM(oi.quantity) as total
                 FROM order_items oi
                 JOIN orders o ON o.id = oi.order_id
@@ -113,6 +135,7 @@ class Recommender:
                   AND COALESCE(o.status, '') != 'cancelled'
                   AND m.is_hidden = 0
                   AND m.is_available = 1
+                  {veg_clause}
                   AND o.placed_at >= datetime('now', '-24 hours')
                 GROUP BY oi.menu_item_id
                 ORDER BY total DESC
@@ -128,6 +151,8 @@ class Recommender:
         conn = self.get_db()
         cursor = conn.cursor()
         try:
+            pure_veg = self._is_pure_veg(cursor)
+            veg_clause = "AND m.is_veg = 1" if pure_veg else ""
             placeholders = ','.join('?' for _ in exclude)
             exclude_clause = f"AND oi.menu_item_id NOT IN ({placeholders})" if exclude else ""
             query = f"""
@@ -139,6 +164,7 @@ class Recommender:
                   AND COALESCE(o.status, '') != 'cancelled'
                   AND m.is_hidden = 0
                   AND m.is_available = 1
+                  {veg_clause}
                   {exclude_clause}
                 GROUP BY oi.menu_item_id
                 ORDER BY total DESC

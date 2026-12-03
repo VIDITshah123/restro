@@ -44,13 +44,15 @@ const validateAndNormalizeCharges = (rawList) => {
 
 const getBillingConfig = (db) => {
   const rows = db.prepare(
-    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin')"
+    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg')"
   ).all();
   const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
 
   const taxesEnabled = map.billing_taxes_enabled === undefined
     ? true
     : String(map.billing_taxes_enabled).toLowerCase() !== 'false';
+
+  const pureVeg = String(map.pure_veg || 'false').toLowerCase() === 'true';
 
   let charges = DEFAULT_CHARGES;
   if (map.billing_charges_config) {
@@ -68,7 +70,8 @@ const getBillingConfig = (db) => {
     taxesEnabled,
     charges,
     restaurantName: map.restaurant_name || 'Yummy Bites',
-    gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1'
+    gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1',
+    pureVeg
   };
 };
 

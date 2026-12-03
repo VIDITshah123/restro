@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
-import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet } from 'lucide-react';
+import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 const MenuManagementPage = () => {
+  const outletContext = useOutletContext() || {};
+  const [pureVeg, setPureVeg] = useState(Boolean(outletContext.pureVeg));
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -39,21 +42,60 @@ const MenuManagementPage = () => {
   const fileInputRef = useRef(null);
   const excelInputRef = useRef(null);
 
-  const fetchMenu = async () => {
+  const fetchMenu = useCallback(async () => {
     try {
       const [res, catRes] = await Promise.all([
         api.get('/menu'),
         api.get('/menu/categories')
       ]);
-      setMenu(res.data.data);
-      setCategories(catRes.data.data);
+      const nextPureVeg = res.data?.pureVeg !== undefined ? Boolean(res.data.pureVeg) : pureVeg;
+      if (res.data?.pureVeg !== undefined) {
+        setPureVeg(Boolean(res.data.pureVeg));
+      }
+      setMenu(res.data.data || []);
+      const cats = catRes.data.data || [];
+      setCategories(cats);
+      setFilterCategory(prev => (prev && !cats.includes(prev) ? '' : prev));
+      if (nextPureVeg) {
+        setFilterType('All');
+        setSortOption(prev => (prev.startsWith('Type') ? 'Default' : prev));
+      }
     } catch (err) {
       console.error(err);
     }
-  };
+  }, [pureVeg]);
+
+  useEffect(() => {
+    if (outletContext.pureVeg !== undefined) {
+      setPureVeg(Boolean(outletContext.pureVeg));
+    }
+  }, [outletContext.pureVeg]);
 
   useEffect(() => {
     fetchMenu();
+  }, [pureVeg]);
+
+  useEffect(() => {
+    const handleConfigUpdate = (e) => {
+      if (e?.detail?.pureVeg !== undefined) {
+        const nextVal = Boolean(e.detail.pureVeg);
+        setPureVeg(nextVal);
+        if (nextVal) {
+          setFilterType('All');
+          setSortOption(prev => (prev.startsWith('Type') ? 'Default' : prev));
+          setFormData(prev => ({ ...prev, is_veg: 1 }));
+          setEditingItem(prev => {
+            if (prev && prev.is_veg === 0) {
+              setIsModalOpen(false);
+              return null;
+            }
+            return prev;
+          });
+        }
+      }
+    };
+    window.addEventListener('restaurantConfigUpdated', handleConfigUpdate);
+    return () => window.removeEventListener('restaurantConfigUpdated', handleConfigUpdate);
   }, []);
 
   const toggleAvailability = async (id, currentStatus) => {
@@ -134,7 +176,7 @@ const MenuManagementPage = () => {
         cost_price: item.cost_price || '',
         category: item.category,
         image_url: item.image_url || '',
-        is_veg: item.is_veg,
+        is_veg: pureVeg ? 1 : item.is_veg,
         is_available: item.is_available,
         tags: item.tags ? (typeof item.tags === 'string' ? JSON.parse(item.tags) : item.tags) : []
       };
@@ -202,7 +244,11 @@ const MenuManagementPage = () => {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    const payload = { ...formData, tags: JSON.stringify(formData.tags) };
+    const payload = {
+      ...formData,
+      is_veg: pureVeg ? 1 : formData.is_veg,
+      tags: JSON.stringify(formData.tags)
+    };
     try {
       if (editingItem) {
         await api.put(`/menu/${editingItem.id}`, payload);
@@ -213,6 +259,7 @@ const MenuManagementPage = () => {
       setImageFile(null);
       setImagePreview(null);
       fetchMenu();
+      outletContext.refreshRestaurantSettings?.();
     } catch (err) {
       alert('Error saving menu item');
     }
@@ -223,6 +270,7 @@ const MenuManagementPage = () => {
     try {
       await api.delete(`/menu/${id}`);
       fetchMenu();
+      outletContext.refreshRestaurantSettings?.();
     } catch (err) {
       alert('Error deleting item');
     }
@@ -257,9 +305,10 @@ const MenuManagementPage = () => {
   };
 
   const filteredMenu = menu.filter(item => {
+    if (pureVeg && item.is_veg === 0) return false;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = filterCategory === '' || item.category === filterCategory;
-    const matchesType = filterType === 'All' 
+    const matchesType = pureVeg || filterType === 'All'
                         ? true 
                         : filterType === 'Veg' ? item.is_veg === 1 : item.is_veg === 0;
     return matchesSearch && matchesCategory && matchesType;
@@ -305,10 +354,15 @@ const MenuManagementPage = () => {
   };
 
   const downloadFormat = () => {
-    const wsData = [
-      ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'],
-      ['Margherita Pizza', 'Classic cheese pizza', 299, 100, 'Pizza', 1, 'Bestseller, Cheesy', 'Extra Cheese:50:20|Olives:30:10']
-    ];
+    const wsData = pureVeg
+      ? [
+          ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'Tags', 'Variants'],
+          ['Margherita Pizza', 'Classic cheese pizza', 299, 100, 'Pizza', 'Bestseller, Cheesy', 'Extra Cheese:50:20|Olives:30:10']
+        ]
+      : [
+          ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'],
+          ['Margherita Pizza', 'Classic cheese pizza', 299, 100, 'Pizza', 1, 'Bestseller, Cheesy', 'Extra Cheese:50:20|Olives:30:10']
+        ];
     const ws = XLSX.utils.aoa_to_sheet(wsData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "MenuFormat");
@@ -332,7 +386,9 @@ const MenuManagementPage = () => {
           return alert('File is empty');
         }
 
-        const expectedKeys = ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'];
+        const expectedKeys = pureVeg
+          ? ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'Tags', 'Variants']
+          : ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'];
         const actualKeys = Object.keys(data[0]);
         
         const hasAllKeys = expectedKeys.every(k => actualKeys.includes(k));
@@ -358,7 +414,7 @@ const MenuManagementPage = () => {
             price: row.Price,
             cost_price: row.CostPrice,
             category: row.Category,
-            is_veg: row.IsVeg,
+            is_veg: pureVeg && (row.IsVeg === undefined || row.IsVeg === '') ? 1 : row.IsVeg,
             tags: row.Tags ? JSON.stringify(row.Tags.toString().split(',').map(t => t.trim()).filter(Boolean)) : '[]',
             variants: parsedVariants
           };
@@ -374,6 +430,7 @@ const MenuManagementPage = () => {
         }
         
         fetchMenu();
+        outletContext.refreshRestaurantSettings?.();
       } catch (err) {
         console.error(err);
         alert('Failed to parse excel file');
@@ -392,9 +449,17 @@ const MenuManagementPage = () => {
       {/* Header */}
       <div className="flex justify-between items-center mb-6 sm:mb-8 flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
-            Menu
-          </h1>
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+              Menu
+            </h1>
+            {pureVeg && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                <Leaf size={12} className="text-emerald-400" />
+                Pure Veg Restaurant
+              </span>
+            )}
+          </div>
           <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">{menu.length} items</p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
@@ -404,8 +469,8 @@ const MenuManagementPage = () => {
             <option>Category (A-Z)</option>
             <option>Price (Low to High)</option>
             <option>Price (High to Low)</option>
-            <option>Type (Veg First)</option>
-            <option>Type (Non-Veg First)</option>
+            {!pureVeg && <option>Type (Veg First)</option>}
+            {!pureVeg && <option>Type (Non-Veg First)</option>}
           </select>
           <button onClick={downloadFormat} className="flex items-center gap-2 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all">
             <Download size={15} /> Format
@@ -440,11 +505,13 @@ const MenuManagementPage = () => {
           <option value="">All Categories</option>
           {categories.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
-        <select value={filterType} onChange={(e) => setFilterType(e.target.value)} className={selectCls}>
-          <option value="All">All Types</option>
-          <option value="Veg">Veg Only</option>
-          <option value="Non-Veg">Non-Veg Only</option>
-        </select>
+        {!pureVeg && (
+          <select value={filterType} onChange={(e) => setFilterType(e.target.value)} className={selectCls}>
+            <option value="All">All Types</option>
+            <option value="Veg">Veg Only</option>
+            <option value="Non-Veg">Non-Veg Only</option>
+          </select>
+        )}
       </div>
       
       <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-hidden">
@@ -455,7 +522,7 @@ const MenuManagementPage = () => {
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Item Name</th>
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Category</th>
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Price</th>
-              <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Type</th>
+              {!pureVeg && <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Type</th>}
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Available</th>
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold text-right">Actions</th>
             </tr>
@@ -466,15 +533,17 @@ const MenuManagementPage = () => {
                 <td className="px-5 py-4 font-bold text-gray-200">{item.name}</td>
                 <td className="px-5 py-4 text-sm text-gray-500">{item.category}</td>
                 <td className="px-5 py-4 font-black text-amber-500">₹{item.price}</td>
-                <td className="px-5 py-4">
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-                    item.is_veg
-                      ? 'bg-green-500/10 text-green-400 border-green-500/20'
-                      : 'bg-red-500/10 text-red-400 border-red-500/20'
-                  }`}>
-                    {item.is_veg ? 'Veg' : 'Non-Veg'}
-                  </span>
-                </td>
+                {!pureVeg && (
+                  <td className="px-5 py-4">
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                      item.is_veg
+                        ? 'bg-green-500/10 text-green-400 border-green-500/20'
+                        : 'bg-red-500/10 text-red-400 border-red-500/20'
+                    }`}>
+                      {item.is_veg ? 'Veg' : 'Non-Veg'}
+                    </span>
+                  </td>
+                )}
                 <td className="px-5 py-4">
                   <button
                     onClick={() => toggleAvailability(item.id, item.is_available)}
@@ -551,17 +620,19 @@ const MenuManagementPage = () => {
                 <label className={labelCls}>Name</label>
                 <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className={inputCls} />
               </div>
-              <div className="flex gap-4 bg-white/5 border border-white/10 p-3 rounded-xl">
-                <span className="text-xs text-gray-500 uppercase tracking-wider mr-2 self-center">Type:</span>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="is_veg" checked={formData.is_veg === 1} onChange={() => setFormData({...formData, is_veg: 1})} className="accent-amber-500" />
-                  <span className="text-sm font-bold text-green-400">Veg</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="is_veg" checked={formData.is_veg === 0} onChange={() => setFormData({...formData, is_veg: 0})} className="accent-amber-500" />
-                  <span className="text-sm font-bold text-red-400">Non-Veg</span>
-                </label>
-              </div>
+              {!pureVeg && (
+                <div className="flex gap-4 bg-white/5 border border-white/10 p-3 rounded-xl">
+                  <span className="text-xs text-gray-500 uppercase tracking-wider mr-2 self-center">Type:</span>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="is_veg" checked={formData.is_veg === 1} onChange={() => setFormData({...formData, is_veg: 1})} className="accent-amber-500" />
+                    <span className="text-sm font-bold text-green-400">Veg</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="is_veg" checked={formData.is_veg === 0} onChange={() => setFormData({...formData, is_veg: 0})} className="accent-amber-500" />
+                    <span className="text-sm font-bold text-red-400">Non-Veg</span>
+                  </label>
+                </div>
+              )}
               <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
                 <div><label className={labelCls}>Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
                 <div><label className={labelCls}>Cost Price (₹)</label><input type="number" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional" readOnly={showComboBuilder} /></div>

@@ -1,5 +1,6 @@
 const db = require('../db');
 const { getBillingConfig, validateAndNormalizeCharges } = require('../utils/taxConfig');
+const { getNonVegDishCount } = require('../utils/restaurantConfig');
 
 const getSettings = (req, res) => {
   try {
@@ -15,7 +16,9 @@ const getSettings = (req, res) => {
         ...settings,
         taxesEnabled: billingConfig.taxesEnabled,
         charges: billingConfig.charges,
-        gstin: billingConfig.gstin
+        gstin: billingConfig.gstin,
+        pureVeg: billingConfig.pureVeg,
+        nonVegDishCount: getNonVegDishCount(db)
       }
     });
   } catch (err) {
@@ -51,6 +54,13 @@ const updateSettings = (req, res) => {
       nextTaxesEnabled = String(updates.billing_taxes_enabled).toLowerCase() !== 'false' ? 'true' : 'false';
     }
 
+    let nextPureVeg;
+    if (updates.pureVeg !== undefined) {
+      nextPureVeg = updates.pureVeg === true || String(updates.pureVeg).toLowerCase() === 'true' ? 'true' : 'false';
+    } else if (updates.pure_veg !== undefined) {
+      nextPureVeg = updates.pure_veg === true || String(updates.pure_veg).toLowerCase() === 'true' ? 'true' : 'false';
+    }
+
     let nextChargesJson;
     if (updates.charges !== undefined || updates.billing_charges_config !== undefined) {
       const raw = updates.charges !== undefined ? updates.charges : updates.billing_charges_config;
@@ -74,6 +84,9 @@ const updateSettings = (req, res) => {
       if (nextTaxesEnabled !== undefined) {
         upsert.run('billing_taxes_enabled', nextTaxesEnabled);
       }
+      if (nextPureVeg !== undefined) {
+        upsert.run('pure_veg', nextPureVeg);
+      }
       if (nextChargesJson !== undefined) {
         upsert.run('billing_charges_config', nextChargesJson);
       }
@@ -83,11 +96,20 @@ const updateSettings = (req, res) => {
     const settings = {};
     for (const r of rows) settings[r.key] = r.value;
     const billingConfig = getBillingConfig(db);
+    const nonVegDishCount = getNonVegDishCount(db);
 
     if (req.io) {
       req.io.of('/admin').emit('settings:billingUpdated', billingConfig);
       req.io.of('/waiter').emit('settings:billingUpdated', billingConfig);
       req.io.of('/customer').emit('settings:billingUpdated', billingConfig);
+
+      if (nextPureVeg !== undefined) {
+        const dietPayload = { pureVeg: billingConfig.pureVeg, nonVegDishCount };
+        req.io.of('/admin').emit('settings:restaurantUpdated', dietPayload);
+        req.io.of('/waiter').emit('settings:restaurantUpdated', dietPayload);
+        req.io.of('/customer').emit('settings:restaurantUpdated', dietPayload);
+        req.io.of('/kitchen').emit('settings:restaurantUpdated', dietPayload);
+      }
     }
 
     res.json({
@@ -96,7 +118,9 @@ const updateSettings = (req, res) => {
         ...settings,
         taxesEnabled: billingConfig.taxesEnabled,
         charges: billingConfig.charges,
-        gstin: billingConfig.gstin
+        gstin: billingConfig.gstin,
+        pureVeg: billingConfig.pureVeg,
+        nonVegDishCount
       },
       message: 'Settings saved successfully.'
     });
