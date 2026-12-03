@@ -262,10 +262,12 @@ const waiterLogin = async (req, res) => {
   });
 };
 
-// ── Waiter: Get Live Orders Placed by Waiter (Task 10 KDS Overview) ───────────
+// ── Waiter: Get Live Orders & Per-KDS Station KOT Status ──────────────────────
 const getWaiterLiveOrders = (req, res) => {
   try {
     const waiterId = req.user?.id;
+    const onlyMine = req.query.scope === 'mine';
+
     let query = `
       SELECT o.*,
         CASE
@@ -273,31 +275,86 @@ const getWaiterLiveOrders = (req, res) => {
           WHEN o.order_type = 'delivery' THEN 'Free Home Delivery'
           WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
           ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
-        END as table_number,
-        k.id as kot_id, k.kot_number, k.status as kot_status, k.generated_at
+        END as table_number
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
-      LEFT JOIN kot k ON o.id = k.order_id
       WHERE o.is_hidden = 0
+        AND COALESCE(o.status, '') NOT IN ('billed', 'cancelled')
     `;
     const params = [];
-    if (waiterId) {
-      query += ` AND (o.waiter_id = ? OR k.waiter_id = ?)`;
-      params.push(waiterId, waiterId);
+    if (onlyMine && waiterId) {
+      query += ` AND o.waiter_id = ?`;
+      params.push(waiterId);
     }
     query += ` ORDER BY o.placed_at DESC LIMIT 60`;
     const orders = db.prepare(query).all(...params);
 
+    const kotsStmt = db.prepare(`
+      SELECT id, kot_number, order_id, status, generated_at, updated_at,
+             COALESCE(NULLIF(TRIM(station), ''), 'Main Kitchen') as station
+      FROM kot
+      WHERE order_id = ?
+      ORDER BY id ASC
+    `);
+    const kotItemIdsStmt = db.prepare('SELECT order_item_id FROM kot_items WHERE kot_id = ?');
+    const orderItemsStmt = db.prepare(`
+      SELECT oi.*, m.name, m.is_veg,
+             COALESCE(NULLIF(TRIM(m.station), ''), 'Main Kitchen') as item_station
+      FROM order_items oi
+      JOIN menu_items m ON oi.menu_item_id = m.id
+      WHERE oi.order_id = ?
+    `);
+
+    const readyKots = [];
+    const activeOrders = [];
+
     for (const ord of orders) {
-      ord.items = db.prepare(`
-        SELECT oi.*, m.name, m.is_veg
-        FROM order_items oi
-        JOIN menu_items m ON oi.menu_item_id = m.id
-        WHERE oi.order_id = ?
-      `).all(ord.id);
+      const allItems = orderItemsStmt.all(ord.id);
+      ord.items = allItems;
+      const itemMap = new Map(allItems.map((it) => [it.id, it]));
+
+      const rawKots = kotsStmt.all(ord.id);
+      const enrichedKots = rawKots.map((k) => {
+        const linkedIds = kotItemIdsStmt.all(k.id).map((r) => r.order_item_id);
+        const items = linkedIds.length > 0
+          ? linkedIds.map((id) => itemMap.get(id)).filter(Boolean)
+          : allItems;
+
+        if (k.status === 'ready') {
+          readyKots.push({
+            kotId: k.id,
+            kotNumber: k.kot_number,
+            station: k.station,
+            orderId: ord.id,
+            orderNumber: ord.order_number || ord.id,
+            tableId: ord.table_id,
+            tableNumber: ord.table_number,
+            orderType: ord.order_type,
+            onlinePlatform: ord.online_platform,
+            items
+          });
+        }
+
+        return {
+          ...k,
+          items
+        };
+      });
+
+      ord.kots = enrichedKots;
+      // Keep aggregate fields for backwards compatibility
+      ord.kot_number = enrichedKots.map((k) => k.kot_number).join(', ');
+      const priorityRank = { received: 1, accepted: 2, preparing: 3, ready: 4, served: 5 };
+      const sortedStatuses = [...enrichedKots].sort((a, b) => (priorityRank[a.status] || 9) - (priorityRank[b.status] || 9));
+      ord.kot_status = sortedStatuses[0]?.status || ord.status || 'received';
+
+      // Include orders that either have at least one non-served KOT or no KOTs yet
+      if (enrichedKots.length === 0 || enrichedKots.some((k) => k.status !== 'served')) {
+        activeOrders.push(ord);
+      }
     }
 
-    res.json({ success: true, data: orders });
+    res.json({ success: true, data: activeOrders, readyKots });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -62,9 +62,11 @@ const WaiterDashboard = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'free' | 'occupied' | 'hold'
 
-  // KDS Live Orders (Task 10)
+  // KDS Live Orders & Per-Station Filters
   const [liveKdsOrders, setLiveKdsOrders] = useState([]);
   const [kdsLoading, setKdsLoading] = useState(false);
+  const [kdsScope, setKdsScope] = useState('all'); // 'all' | 'mine'
+  const [kdsStationFilter, setKdsStationFilter] = useState('All Stations');
 
   // 5-Second Alert Toast (Task 10)
   const [activeAlert, setActiveAlert] = useState(null); // { message, tableNumber, progress }
@@ -128,17 +130,22 @@ const WaiterDashboard = () => {
     }
   }, []);
 
-  const fetchLiveKdsOrders = useCallback(async () => {
+  const fetchLiveKdsOrders = useCallback(async (scopeOverride) => {
+    const scope = scopeOverride || kdsScope;
     setKdsLoading(true);
     try {
-      const res = await api.get('/waiters/my-orders');
-      setLiveKdsOrders(res.data.data || []);
+      const res = await api.get(`/waiters/my-orders?scope=${scope}`);
+      const ordersData = res.data?.data || [];
+      setLiveKdsOrders(ordersData);
+      if (Array.isArray(res.data?.readyKots)) {
+        setReadyOrders(res.data.readyKots);
+      }
     } catch (err) {
       console.error('Failed to load waiter KDS orders:', err);
     } finally {
       setKdsLoading(false);
     }
-  }, []);
+  }, [kdsScope]);
 
   useEffect(() => {
     fetchTables();
@@ -147,22 +154,24 @@ const WaiterDashboard = () => {
     const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
     const socket = io(`${SOCKET_URL}/waiter`);
 
-    // Task 10: 5-second continuous alert sound when order is ready
     socket.on('order:ready', (data) => {
       setReadyOrders(prev => {
         if (prev.find(o => o.kotId === data.kotId)) return prev;
         return [...prev, data];
       });
 
-      // Sound 5-second continuous chime & show countdown banner
       trigger5SecondAlert({
         tableNumber: data.tableNumber,
+        station: data.station || 'Main Kitchen',
+        kotNumber: data.kotNumber || '',
         orderId: data.orderId,
         kotId: data.kotId
       });
 
       if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('🍽️ Order Ready!', { body: `${data.tableNumber} order is ready to serve!` });
+        new Notification('🍽️ Order Ready!', {
+          body: `${data.tableNumber} (${data.station || 'Kitchen'}) is ready to serve!`
+        });
       }
 
       fetchLiveKdsOrders();
@@ -175,7 +184,10 @@ const WaiterDashboard = () => {
       fetchLiveKdsOrders();
     });
 
-    socket.on('table:statusChanged', () => fetchTables());
+    socket.on('table:statusChanged', () => {
+      fetchTables();
+      fetchLiveKdsOrders();
+    });
     socket.on('table:merged', () => fetchTables());
     socket.on('table:unmerged', () => fetchTables());
 
@@ -191,7 +203,7 @@ const WaiterDashboard = () => {
     };
   }, [fetchTables, fetchLiveKdsOrders, trigger5SecondAlert]);
 
-  const markServed = async (kotId, orderId) => {
+  const markServed = async (kotId, _orderId) => {
     setServingIds(prev => new Set(prev).add(kotId));
     try {
       await api.patch(`/kot/${kotId}/status`, { status: 'served' });
@@ -321,14 +333,14 @@ const WaiterDashboard = () => {
                     <Volume2 size={20} className="text-white" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-black tracking-wider uppercase">
-                        5s Chime Alert
+                        {activeAlert.station || 'Kitchen'}
                       </span>
-                      <h4 className="font-serif font-black text-base">{activeAlert.tableNumber} Order Ready!</h4>
+                      <h4 className="font-serif font-black text-base">{activeAlert.tableNumber} Ready!</h4>
                     </div>
                     <p className="text-xs text-white/90 font-medium mt-0.5">
-                      Order #{activeAlert.orderId} is prepared and hot to serve!
+                      Order #{activeAlert.orderId}{activeAlert.kotNumber ? ` (${activeAlert.kotNumber})` : ''} is prepared and hot to serve!
                     </p>
                   </div>
                 </div>
@@ -482,23 +494,33 @@ const WaiterDashboard = () => {
                   <motion.div
                     key={order.kotId}
                     initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}
-                    className="bg-emerald-500/10 border-2 border-emerald-500/40 rounded-2xl px-5 py-4 flex items-center justify-between gap-4 shadow-[0_0_20px_rgba(52,211,153,0.12)]"
+                    className="bg-emerald-500/10 border-2 border-emerald-500/40 rounded-2xl px-4 sm:px-5 py-4 flex items-center justify-between gap-3 shadow-[0_0_20px_rgba(52,211,153,0.12)]"
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center shrink-0">
                         <Bell size={18} className="text-emerald-400 animate-pulse" />
                       </div>
-                      <div>
-                        <p className="font-black text-gray-100 text-base">{order.tableNumber}</p>
-                        <p className="text-emerald-400/80 text-xs uppercase tracking-wider font-mono">
-                          Order #{order.orderId} is Ready
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-black text-gray-100 text-base">{order.tableNumber}</p>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                            {order.station || 'Main Kitchen'}
+                          </span>
+                        </div>
+                        <p className="text-emerald-400/90 text-xs uppercase tracking-wider font-mono mt-0.5">
+                          Order #{order.orderNumber || order.orderId} {order.kotNumber ? `· ${order.kotNumber}` : ''}
                         </p>
+                        {Array.isArray(order.items) && order.items.length > 0 && (
+                          <p className="text-[11px] text-gray-300 mt-1 truncate">
+                            {order.items.map(it => `${it.quantity}× ${it.name}`).join(', ')}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <button
                       onClick={() => markServed(order.kotId, order.orderId)}
                       disabled={servingIds.has(order.kotId)}
-                      className="flex items-center gap-1.5 bg-emerald-500 text-black hover:bg-emerald-400 font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider transition-all disabled:opacity-50 cursor-pointer shadow-md"
+                      className="flex items-center gap-1.5 bg-emerald-500 text-black hover:bg-emerald-400 font-black px-3.5 py-2 rounded-xl text-xs uppercase tracking-wider transition-all disabled:opacity-50 cursor-pointer shadow-md shrink-0"
                     >
                       <CheckCircle2 size={14} />
                       {servingIds.has(order.kotId) ? 'Serving...' : 'Mark Served'}
@@ -685,129 +707,228 @@ const WaiterDashboard = () => {
           </div>
         )}
 
-        {/* TAB 2: LIVE KDS OVERVIEW (Task 10 - Read-Only Live Overview) */}
-        {activeTab === 'kds' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Eye size={18} className="text-amber-500" />
-                  <h2 className="text-xl font-serif font-black text-gray-100">Live KDS Overview</h2>
-                  <span className="text-[10px] bg-amber-500/15 border border-amber-500/30 text-amber-400 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-bold">
-                    Read-Only
-                  </span>
+        {/* TAB 2: LIVE KDS OVERVIEW (Per-Station KOT Tracking) */}
+        {activeTab === 'kds' && (() => {
+          const allStationNames = ['All Stations', ...Array.from(new Set(
+            liveKdsOrders.flatMap(o => (o.kots || []).map(k => k.station || 'Main Kitchen'))
+          ))];
+
+          const STAGES = ['received', 'accepted', 'preparing', 'ready', 'served'];
+          const STAGE_STYLE = {
+            received: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
+            accepted: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+            preparing: 'bg-amber-500/20 text-amber-300 border-amber-500/35',
+            ready: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse',
+            served: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+          };
+
+          const filteredKdsOrders = kdsStationFilter === 'All Stations'
+            ? liveKdsOrders
+            : liveKdsOrders
+                .map(o => ({
+                  ...o,
+                  kots: (o.kots || []).filter(k => (k.station || 'Main Kitchen') === kdsStationFilter)
+                }))
+                .filter(o => (o.kots || []).length > 0);
+
+          return (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Eye size={18} className="text-amber-500" />
+                    <h2 className="text-xl font-serif font-black text-gray-100">Live KDS Station Tracker</h2>
+                    <span className="text-[10px] bg-amber-500/15 border border-amber-500/30 text-amber-400 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-bold">
+                      Per-KDS Stage
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 uppercase tracking-widest mt-0.5">
+                    Real-time preparation stage per KDS station for every active order
+                  </p>
                 </div>
-                <p className="text-xs text-gray-500 uppercase tracking-widest mt-0.5">
-                  Live kitchen preparation status for placed orders
-                </p>
-              </div>
 
-              <button
-                onClick={fetchLiveKdsOrders}
-                disabled={kdsLoading}
-                className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-amber-400 bg-white/5 border border-white/10 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
-              >
-                <RefreshCw size={12} className={kdsLoading ? 'animate-spin' : ''} />
-                Refresh KDS
-              </button>
-            </div>
-
-            {kdsLoading ? (
-              <div className="py-24 text-center text-gray-500 animate-pulse text-sm">
-                Fetching live kitchen tickets...
-              </div>
-            ) : liveKdsOrders.length === 0 ? (
-              <div className="py-24 text-center border border-dashed border-white/10 rounded-3xl text-gray-600">
-                <UtensilsCrossed size={42} className="mx-auto mb-2 opacity-30" />
-                <p className="font-serif italic text-base">No active orders in kitchen right now.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {liveKdsOrders.map(ord => {
-                  const status = ord.kot_status || ord.status || 'received';
-                  const isReady = status === 'ready';
-                  const isPreparing = status === 'preparing';
-                  const isReceived = status === 'received';
-
-                  const badgeClass = isReady
-                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 animate-pulse'
-                    : isPreparing
-                      ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                      : 'bg-blue-500/20 text-blue-400 border-blue-500/40';
-
-                  return (
-                    <div
-                      key={ord.id}
-                      className={`bg-[#0f0f0f] border-2 rounded-2xl p-5 flex flex-col justify-between transition-all ${
-                        isReady
-                          ? 'border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.1)]'
-                          : isPreparing
-                            ? 'border-amber-500/30'
-                            : 'border-white/10'
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center bg-[#0f0f0f] border border-white/10 rounded-xl p-1">
+                    <button
+                      onClick={() => { setKdsScope('all'); fetchLiveKdsOrders('all'); }}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                        kdsScope === 'all' ? 'bg-amber-500 text-black' : 'text-gray-400 hover:text-white'
                       }`}
                     >
-                      <div>
-                        {/* Header: Table & KOT Number */}
-                        <div className="flex justify-between items-start mb-3">
+                      All Kitchen
+                    </button>
+                    <button
+                      onClick={() => { setKdsScope('mine'); fetchLiveKdsOrders('mine'); }}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                        kdsScope === 'mine' ? 'bg-amber-500 text-black' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      My Orders
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={() => fetchLiveKdsOrders()}
+                    disabled={kdsLoading}
+                    className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-amber-400 bg-white/5 border border-white/10 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={kdsLoading ? 'animate-spin' : ''} />
+                    Refresh KDS
+                  </button>
+                </div>
+              </div>
+
+              {/* Station Filter Tabs */}
+              {allStationNames.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {allStationNames.map(st => (
+                    <button
+                      key={st}
+                      onClick={() => setKdsStationFilter(st)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider border whitespace-nowrap cursor-pointer transition-all ${
+                        kdsStationFilter === st
+                          ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                          : 'bg-[#0f0f0f] border-white/5 text-gray-400 hover:text-gray-200'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {kdsLoading ? (
+                <div className="py-24 text-center text-gray-500 animate-pulse text-sm">
+                  Fetching live KDS tickets...
+                </div>
+              ) : filteredKdsOrders.length === 0 ? (
+                <div className="py-24 text-center border border-dashed border-white/10 rounded-3xl text-gray-600">
+                  <UtensilsCrossed size={42} className="mx-auto mb-2 opacity-30" />
+                  <p className="font-serif italic text-base">No active kitchen orders right now.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredKdsOrders.map(ord => {
+                    const stationKots = ord.kots && ord.kots.length > 0
+                      ? ord.kots
+                      : [{
+                          id: `order-${ord.id}`,
+                          kot_number: ord.kot_number || 'Pending',
+                          station: 'Main Kitchen',
+                          status: ord.kot_status || ord.status || 'received',
+                          items: ord.items || []
+                        }];
+
+                    return (
+                      <div
+                        key={ord.id}
+                        className="bg-[#0f0f0f] border border-white/10 rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-3"
+                      >
+                        <div className="flex justify-between items-start border-b border-white/5 pb-3">
                           <div>
-                            <span className="text-lg font-black text-gray-100 block">
-                              {ord.table_number}
-                            </span>
+                            <span className="text-lg font-black text-gray-100 block">{ord.table_number}</span>
                             <span className="text-[11px] font-mono text-gray-500">
-                              Order #{ord.order_number || ord.id} {ord.kot_number ? `· ${ord.kot_number}` : ''}
+                              Order #{ord.order_number || ord.id} · {stationKots.length} KDS station{stationKots.length > 1 ? 's' : ''}
                             </span>
                           </div>
-
-                          {/* Read-Only Status Badge (Cannot update status) */}
-                          <span className={`px-2.5 py-1 rounded-xl text-xs font-black uppercase tracking-wider border ${badgeClass}`}>
-                            {status}
+                          <span className="flex items-center gap-1 text-[11px] font-mono text-gray-500">
+                            <Clock size={11} /> {new Date(ord.placed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
 
-                        {/* Items List */}
-                        <div className="space-y-2 py-3 border-t border-b border-white/5 my-2 max-h-48 overflow-y-auto">
-                          {ord.items?.map(it => (
-                            <div key={it.id} className="text-xs">
-                              <div className="flex justify-between items-start">
-                                <span className={`font-bold ${it.is_cancelled ? 'line-through text-red-400/60' : 'text-gray-200'}`}>
-                                  {it.quantity}× {it.name}
-                                </span>
-                                {canCancelOrder && !it.is_cancelled && status !== 'served' && (
+                        {/* Per-KDS Station Blocks */}
+                        <div className="space-y-3">
+                          {stationKots.map(kot => {
+                            const stage = kot.status || 'received';
+                            const stageIdx = Math.max(0, STAGES.indexOf(stage));
+                            const badgeCls = STAGE_STYLE[stage] || STAGE_STYLE.received;
+
+                            return (
+                              <div
+                                key={kot.id}
+                                className={`rounded-xl p-3 border ${
+                                  stage === 'ready'
+                                    ? 'bg-emerald-500/5 border-emerald-500/35'
+                                    : stage === 'served'
+                                      ? 'bg-white/[0.02] border-white/5 opacity-75'
+                                      : 'bg-[#141414] border-white/10'
+                                } space-y-2`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <span className="text-xs font-black text-cyan-300 uppercase tracking-wider block truncate">
+                                      {kot.station || 'Main Kitchen'}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-gray-500">{kot.kot_number}</span>
+                                  </div>
+                                  <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${badgeCls}`}>
+                                    {stage}
+                                  </span>
+                                </div>
+
+                                {/* 5-step stage bar */}
+                                <div className="grid grid-cols-5 gap-1">
+                                  {STAGES.map((stName, idx) => (
+                                    <div
+                                      key={stName}
+                                      title={stName}
+                                      className={`h-1.5 rounded-full ${
+                                        idx <= stageIdx
+                                          ? stage === 'ready'
+                                            ? 'bg-emerald-400'
+                                            : stage === 'served'
+                                              ? 'bg-purple-400'
+                                              : 'bg-amber-400'
+                                          : 'bg-white/10'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+
+                                {/* Station Dishes */}
+                                <div className="space-y-1 pt-1">
+                                  {(kot.items || []).map(it => (
+                                    <div key={it.id} className="flex justify-between items-start text-xs">
+                                      <span className={`font-medium ${it.is_cancelled ? 'line-through text-red-400/60' : 'text-gray-200'}`}>
+                                        {it.quantity}× {it.name}
+                                        {it.special_notes && (
+                                          <span className="text-[10px] text-amber-400/70 italic ml-1">({it.special_notes})</span>
+                                        )}
+                                      </span>
+                                      {canCancelOrder && !it.is_cancelled && stage !== 'served' && (
+                                        <button
+                                          onClick={() => handleCancelOrderItem(it.id)}
+                                          className="text-[10px] text-red-400/80 hover:text-red-400 hover:underline cursor-pointer shrink-0 ml-2"
+                                        >
+                                          Cancel
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+
+                                {stage === 'ready' && typeof kot.id === 'number' && (
                                   <button
-                                    onClick={() => handleCancelOrderItem(it.id)}
-                                    className="text-[10px] text-red-400/80 hover:text-red-400 hover:underline cursor-pointer"
-                                    title="Cancel this dish"
+                                    onClick={() => markServed(kot.id, ord.id)}
+                                    disabled={servingIds.has(kot.id)}
+                                    className="w-full mt-1 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                                   >
-                                    Cancel
+                                    <CheckCircle2 size={12} />
+                                    {servingIds.has(kot.id) ? 'Serving...' : `Mark ${kot.station} Served`}
                                   </button>
                                 )}
                               </div>
-                              {it.special_notes && (
-                                <p className="text-[10px] text-amber-500/80 italic pl-3">
-                                  {it.special_notes}
-                                </p>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
-
-                      {/* Footer: Elapsed timestamp */}
-                      <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1">
-                        <span className="flex items-center gap-1 font-mono">
-                          <Clock size={11} /> {new Date(ord.placed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                        <span className="text-[10px] text-gray-600 uppercase tracking-widest">
-                          Kitchen View Only
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       </div>
 

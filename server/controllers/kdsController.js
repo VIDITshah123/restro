@@ -545,6 +545,7 @@ const updateStationKotStatus = (req, res) => {
 
     const payload = {
       kotId: parseInt(id, 10),
+      kotNumber: kot.kot_number,
       newStatus: status,
       orderId: kot.order_id,
       tableId: kot.table_id,
@@ -564,6 +565,7 @@ const updateStationKotStatus = (req, res) => {
     if (status === 'ready') {
       req.io.of('/waiter').to('waiter:global').emit('order:ready', {
         kotId: parseInt(id, 10),
+        kotNumber: kot.kot_number,
         orderId: kot.order_id,
         tableId: kot.table_id,
         tableNumber: resolvedTableNumber,
