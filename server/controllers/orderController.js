@@ -339,10 +339,10 @@ const getOrders = (req, res) => {
         WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
         ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
       END as table_number,
-      k.kot_number, k.status as kot_status
+      (SELECT GROUP_CONCAT(k2.kot_number, ', ') FROM kot k2 WHERE k2.order_id = o.id) as kot_number,
+      (SELECT k2.status FROM kot k2 WHERE k2.order_id = o.id ORDER BY CASE k2.status WHEN 'received' THEN 1 WHEN 'accepted' THEN 2 WHEN 'preparing' THEN 3 WHEN 'ready' THEN 4 ELSE 5 END ASC LIMIT 1) as kot_status
     FROM orders o
     LEFT JOIN tables t ON o.table_id = t.id
-    LEFT JOIN kot k ON o.id = k.order_id
     WHERE o.is_hidden = 0
     ORDER BY o.placed_at DESC
   `).all();
@@ -360,10 +360,10 @@ const getSessions = (req, res) => {
           WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
           ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
         END as table_number,
-        k.kot_number, k.status as kot_status
+        (SELECT GROUP_CONCAT(k2.kot_number, ', ') FROM kot k2 WHERE k2.order_id = o.id) as kot_number,
+        (SELECT k2.status FROM kot k2 WHERE k2.order_id = o.id ORDER BY CASE k2.status WHEN 'received' THEN 1 WHEN 'accepted' THEN 2 WHEN 'preparing' THEN 3 WHEN 'ready' THEN 4 ELSE 5 END ASC LIMIT 1) as kot_status
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
-      LEFT JOIN kot k ON o.id = k.order_id
       WHERE o.is_hidden = 0
       ORDER BY o.placed_at DESC
     `).all();
@@ -600,10 +600,9 @@ const getBillingForTable = (req, res) => {
           WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
           ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
       END as table_number,
-      k.status as kot_status
+      (SELECT k2.status FROM kot k2 WHERE k2.order_id = o.id ORDER BY CASE k2.status WHEN 'received' THEN 1 WHEN 'accepted' THEN 2 WHEN 'preparing' THEN 3 WHEN 'ready' THEN 4 ELSE 5 END ASC LIMIT 1) as kot_status
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
-      LEFT JOIN kot k ON o.id = k.order_id
       WHERE o.table_id IN (${ph}) AND o.status != 'billed' AND o.placed_at > ?
       ORDER BY o.placed_at ASC
     `).all(...targetIds, lastBill.last_billed);
@@ -616,10 +615,9 @@ const getBillingForTable = (req, res) => {
           WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
           ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
         END as table_number,
-        k.status as kot_status
+        (SELECT k2.status FROM kot k2 WHERE k2.order_id = o.id ORDER BY CASE k2.status WHEN 'received' THEN 1 WHEN 'accepted' THEN 2 WHEN 'preparing' THEN 3 WHEN 'ready' THEN 4 ELSE 5 END ASC LIMIT 1) as kot_status
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
-      LEFT JOIN kot k ON o.id = k.order_id
       WHERE o.table_id IN (${ph}) AND o.status != 'billed'
       ORDER BY o.placed_at ASC
     `).all(...targetIds);
@@ -881,10 +879,9 @@ const getPendingBills = (req, res) => {
           WHEN t.is_deleted = 1 THEN COALESCE(t.table_number, 'Table ' || o.table_id) || ' (Deleted)'
           ELSE COALESCE(t.table_number, 'Table ' || o.table_id)
         END as table_number,
-        k.status as kot_status
+        (SELECT k2.status FROM kot k2 WHERE k2.order_id = o.id ORDER BY CASE k2.status WHEN 'received' THEN 1 WHEN 'accepted' THEN 2 WHEN 'preparing' THEN 3 WHEN 'ready' THEN 4 ELSE 5 END ASC LIMIT 1) as kot_status
       FROM orders o
       LEFT JOIN tables t ON o.table_id = t.id
-      LEFT JOIN kot k ON o.id = k.order_id
       WHERE o.order_type IN ('takeaway', 'delivery') AND o.status != 'billed'
       ORDER BY o.placed_at DESC
     `).all();

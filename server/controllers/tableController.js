@@ -123,10 +123,19 @@ const getTableById = (req, res) => {
 
 const createTable = async (req, res) => {
   const { table_number, capacity = 4, group_id = null, custom_slug = '' } = req.body;
-  if (!table_number || !table_number.trim()) {
+  const cleanNumber = String(table_number || '').trim();
+  if (!cleanNumber) {
     return res.status(400).json({ success: false, message: 'Table number is required.' });
   }
   try {
+    // Reject only if an ACTIVE (non-deleted) table already uses this name
+    const activeSameName = db.prepare(
+      'SELECT id FROM tables WHERE LOWER(table_number) = LOWER(?) AND COALESCE(is_deleted, 0) = 0'
+    ).get(cleanNumber);
+    if (activeSameName) {
+      return res.status(409).json({ success: false, message: `Table "${cleanNumber}" already exists.` });
+    }
+
     // Determine group name for default slug
     let groupPrefix = '';
     if (group_id) {
@@ -136,23 +145,43 @@ const createTable = async (req, res) => {
 
     let slug = custom_slug && custom_slug.trim()
       ? slugify(custom_slug)
-      : slugify(`${groupPrefix ? groupPrefix + '-' : ''}${table_number}`);
+      : slugify(`${groupPrefix ? groupPrefix + '-' : ''}${cleanNumber}`);
 
     if (!slug) {
       slug = `table-${Date.now()}`;
     }
 
-    // Ensure slug uniqueness
-    const existingSlug = db.prepare('SELECT id FROM tables WHERE slug = ?').get(slug);
-    if (existingSlug) {
-      slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
+    const softDeletedMatch = db.prepare(
+      'SELECT id FROM tables WHERE LOWER(table_number) = LOWER(?) AND COALESCE(is_deleted, 0) = 1 LIMIT 1'
+    ).get(cleanNumber);
+
+    // Release slug held by any soft-deleted table, or suffix if held by another active table
+    const slugOwner = db.prepare('SELECT id, COALESCE(is_deleted, 0) as is_deleted FROM tables WHERE slug = ?').get(slug);
+    if (slugOwner) {
+      if (slugOwner.is_deleted === 1) {
+        db.prepare('UPDATE tables SET slug = NULL WHERE id = ?').run(slugOwner.id);
+      } else if (!softDeletedMatch || slugOwner.id !== softDeletedMatch.id) {
+        slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
+      }
     }
 
-    const insert = db.prepare(
-      'INSERT INTO tables (table_number, capacity, group_id, slug, is_deleted) VALUES (?, ?, ?, ?, 0)'
-    );
-    const info = insert.run(table_number.trim(), capacity, group_id || null, slug);
-    const tableId = info.lastInsertRowid;
+    let tableId;
+    if (softDeletedMatch) {
+      // Reactivate the previously soft-deleted table cleanly
+      tableId = softDeletedMatch.id;
+      db.prepare(`
+        UPDATE tables
+        SET table_number = ?, capacity = ?, group_id = ?, slug = ?,
+            is_deleted = 0, status = 'free', is_occupied = 0, merged_with_id = NULL,
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(cleanNumber, capacity, group_id || null, slug, tableId);
+    } else {
+      const info = db.prepare(
+        'INSERT INTO tables (table_number, capacity, group_id, slug, is_deleted) VALUES (?, ?, ?, ?, 0)'
+      ).run(cleanNumber, capacity, group_id || null, slug);
+      tableId = info.lastInsertRowid;
+    }
 
     // Generate QR code pointing to custom slug URL
     const host = req.get('host') || 'localhost:5173';
@@ -169,7 +198,7 @@ const createTable = async (req, res) => {
     res.json({ success: true, data: table });
   } catch (error) {
     if (error.message.includes('UNIQUE')) {
-      return res.status(409).json({ success: false, message: `Table "${table_number}" or slug already exists.` });
+      return res.status(409).json({ success: false, message: `Table "${cleanNumber}" or slug already exists.` });
     }
     res.status(500).json({ success: false, message: error.message });
   }
@@ -301,10 +330,10 @@ const deleteTable = (req, res) => {
       // Unmerge any tables linked with this table
       db.prepare('UPDATE tables SET merged_with_id = NULL WHERE id = ? OR merged_with_id = ?').run(parsedId, parsedId);
 
-      // Set table as deleted & free
+      // Set table as deleted & free; release its slug and group link
       db.prepare(`
         UPDATE tables 
-        SET is_deleted = 1, status = 'free', is_occupied = 0, merged_with_id = NULL, updated_at = datetime('now')
+        SET is_deleted = 1, slug = NULL, group_id = NULL, status = 'free', is_occupied = 0, merged_with_id = NULL, updated_at = datetime('now')
         WHERE id = ?
       `).run(parsedId);
     })();

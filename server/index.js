@@ -234,9 +234,13 @@ app.post('/api/public/receipt/:sessionId/feedback', settingsController.submitRec
 // Cash Register Shifts & Day-End Z-Report
 app.get('/api/shifts/current', authenticate, authorize(['admin', 'manager']), shiftController.getCurrentShift);
 app.post('/api/shifts/open', authenticate, authorize(['admin', 'manager']), shiftController.openShift);
+app.patch('/api/shifts/float', authenticate, authorize(['admin', 'manager']), shiftController.updateOpeningFloat);
 app.post('/api/shifts/payout', authenticate, authorize(['admin', 'manager']), shiftController.addCashPayout);
+app.delete('/api/shifts/payout/:id', authenticate, authorize(['admin', 'manager']), shiftController.deleteCashPayout);
 app.post('/api/shifts/close', authenticate, authorize(['admin', 'manager']), shiftController.closeShift);
 app.get('/api/shifts/history', authenticate, authorize(['admin', 'manager']), shiftController.getShiftHistory);
+app.post('/api/shifts/reset-register', authenticate, authorize('admin'), shiftController.resetCashRegister);
+app.delete('/api/shifts/:id', authenticate, authorize('admin'), shiftController.deleteShiftHistoryItem);
 
 // --- AI Service Proxy with Resilient Fallbacks --- //
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
