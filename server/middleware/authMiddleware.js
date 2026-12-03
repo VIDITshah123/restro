@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/security');
+const db = require('../db');
+const { getLicenseConfig } = require('../utils/restaurantConfig');
 
 const authenticate = (req, res, next) => {
   const authHeader = req.headers.authorization;
@@ -22,11 +24,35 @@ const authorize = (roles = []) => {
     roles = [roles];
   }
   return (req, res, next) => {
-    if (!req.user || (roles.length && !roles.includes(req.user.role))) {
+    if (!req.user) {
+      return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+    const role = req.user.role;
+    const allowedDirectly = !roles.length || roles.includes(role);
+    const superAdminOnAdminRoute = role === 'superadmin' && roles.includes('admin');
+    if (!allowedDirectly && !superAdminOnAdminRoute) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
     next();
   };
 };
 
-module.exports = { authenticate, authorize };
+const requireFeature = (featureProp, { allowSuperAdmin = false } = {}) => {
+  return (req, res, next) => {
+    if (allowSuperAdmin && req.user?.role === 'superadmin') {
+      return next();
+    }
+    const { features } = getLicenseConfig(db);
+    if (features[featureProp] === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        feature: featureProp,
+        message: 'This module is disabled by the Super Admin.'
+      });
+    }
+    next();
+  };
+};
+
+module.exports = { authenticate, authorize, requireFeature };

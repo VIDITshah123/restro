@@ -117,6 +117,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   const [menuItems, setMenuItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [pureVeg, setPureVeg] = useState(false);
+  const [onlineDeliveryEnabled, setOnlineDeliveryEnabled] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const { role } = useAuthStore();
@@ -147,6 +148,12 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
       ]);
       const nextPureVeg = Boolean(cfgRes?.data?.data?.pureVeg ?? menuRes.data?.pureVeg);
       setPureVeg(nextPureVeg);
+      const nextOnlineDelivery = cfgRes?.data?.data?.features?.onlineDelivery !== false;
+      setOnlineDeliveryEnabled(nextOnlineDelivery);
+      if (!nextOnlineDelivery) {
+        setOrderType('dine_in');
+        setIsOnline(false);
+      }
 
       const fetchedTables = tablesRes.data.data || [];
       setTables(fetchedTables);
@@ -213,6 +220,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
     const ns = role === 'waiter' ? '/waiter' : '/admin';
     const socket = io(`${SOCKET_URL}${ns}`);
     socket.on('settings:restaurantUpdated', handleConfigUpdate);
+    socket.on('settings:licenseUpdated', handleConfigUpdate);
 
     return () => {
       window.removeEventListener('restaurantConfigUpdated', handleConfigUpdate);
@@ -668,6 +676,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                   ) : (
                     <>
                       {/* Order Type Selection for non-table direct orders */}
+                      {onlineDeliveryEnabled && (
                       <div>
                         <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
                           Order Type
@@ -713,6 +722,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                           </button>
                         </div>
                       </div>
+                      )}
 
                       {/* If Dine-In and not preselected, show Table Picker */}
                       {orderType === 'dine_in' && (
@@ -740,7 +750,8 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                         </div>
                       )}
 
-                      {/* Online Platform Toggle (Only shown when not preselected from table) */}
+                      {/* Online Platform Toggle (Only shown when enabled & not preselected from table) */}
+                      {onlineDeliveryEnabled && (
                       <div className="bg-[#141414] border border-white/5 rounded-2xl p-3.5 space-y-3">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
@@ -788,6 +799,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                           </div>
                         )}
                       </div>
+                      )}
                     </>
                   )}
 

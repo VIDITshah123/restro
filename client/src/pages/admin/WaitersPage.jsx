@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -21,6 +22,8 @@ const AVATAR_COLORS = [
 const avatarColor = (name) => AVATAR_COLORS[(name?.charCodeAt(0) || 0) % AVATAR_COLORS.length];
 
 const WaitersPage = () => {
+  const { license, refreshRestaurantSettings } = useOutletContext() || {};
+  const maxWaitersLimit = license?.limits?.maxWaiters ?? null;
   const [waiters, setWaiters] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingWaiter, setEditingWaiter] = useState(null);
@@ -99,6 +102,7 @@ const WaitersPage = () => {
       }
       setIsModalOpen(false);
       fetchWaiters();
+      refreshRestaurantSettings?.();
     } catch (err) {
       setError(err.response?.data?.message || 'Error saving waiter');
     }
@@ -139,15 +143,22 @@ const WaitersPage = () => {
             Waiters & Access Control
           </h1>
           <p className="text-gray-500 text-xs mt-1 uppercase tracking-widest">
-            Manage Google Auth Credentials & Feature Access Permissions
+            Manage Google Auth Credentials &amp; Feature Access Permissions
+            {maxWaitersLimit !== null && (
+              <span className={`ml-2 font-bold ${waiters.length >= maxWaitersLimit ? 'text-red-400' : 'text-violet-300'}`}>
+                · Limit: {waiters.length}/{maxWaitersLimit}
+              </span>
+            )}
           </p>
         </div>
         <motion.button
           whileTap={{ scale: 0.97 }} whileHover={{ scale: 1.02 }}
+          disabled={maxWaitersLimit !== null && waiters.length >= maxWaitersLimit}
+          title={maxWaitersLimit !== null && waiters.length >= maxWaitersLimit ? `Waiter limit reached (${waiters.length}/${maxWaitersLimit})` : 'Add Waiter'}
           onClick={() => openModal()}
-          className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider cursor-pointer"
+          className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Plus size={16} strokeWidth={2.5} /> Add Waiter
+          <Plus size={16} strokeWidth={2.5} /> {maxWaitersLimit !== null && waiters.length >= maxWaitersLimit ? `Limit (${waiters.length}/${maxWaitersLimit})` : 'Add Waiter'}
         </motion.button>
       </motion.div>
 

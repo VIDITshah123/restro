@@ -1,5 +1,6 @@
 const db = require('../db');
 const qrcode = require('qrcode');
+const { checkQuota } = require('../utils/restaurantConfig');
 
 const slugify = (text) => {
   return text
@@ -134,6 +135,20 @@ const createTable = async (req, res) => {
     ).get(cleanNumber);
     if (activeSameName) {
       return res.status(409).json({ success: false, message: `Table "${cleanNumber}" already exists.` });
+    }
+
+    const quota = checkQuota(db, {
+      limitField: 'maxTables',
+      usageField: 'tables',
+      label: 'Dining Tables'
+    });
+    if (!quota.allowed) {
+      return res.status(403).json({
+        success: false,
+        code: 'QUOTA_EXCEEDED',
+        message: quota.message,
+        quota
+      });
     }
 
     // Determine group name for default slug

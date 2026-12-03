@@ -13,6 +13,7 @@ const CartPage = () => {
   const { setOrder } = useOrderStore();
   const [upsells, setUpsells] = useState([]);
   const [pureVeg, setPureVeg] = useState(false);
+  const [qrMenuEnabled, setQrMenuEnabled] = useState(true);
   const [removedNonVegNotice, setRemovedNonVegNotice] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [customerName, setCustomerName] = useState('');
@@ -25,6 +26,9 @@ const CartPage = () => {
       const nextPureVeg = overridePureVeg !== null
         ? Boolean(overridePureVeg)
         : Boolean(cfgRes?.data?.data?.pureVeg);
+      if (cfgRes?.data?.data?.features?.qrMenu !== undefined) {
+        setQrMenuEnabled(cfgRes.data.data.features.qrMenu !== false);
+      }
       setPureVeg(nextPureVeg);
 
       if (nextPureVeg) {
@@ -68,6 +72,11 @@ const CartPage = () => {
     socket.on('settings:restaurantUpdated', (payload) => {
       syncPureVegAndUpsells(payload?.pureVeg ?? null);
     });
+    socket.on('settings:licenseUpdated', (payload) => {
+      if (payload?.features?.qrMenu !== undefined) {
+        setQrMenuEnabled(payload.features.qrMenu !== false);
+      }
+    });
     return () => {
       socket.disconnect();
     };
@@ -79,6 +88,7 @@ const CartPage = () => {
     try {
       const res = await api.post('/orders', {
         tableId,
+        source: 'customer',
         customerName: 'Guest',
         items: items.map(i => ({
           menuItemId: i.menuItemId,
@@ -104,6 +114,19 @@ const CartPage = () => {
       setIsSubmitting(false);
     }
   };
+
+  if (!qrMenuEnabled) {
+    return (
+      <div className="min-h-screen bg-[#0d0d0d] flex items-center justify-center p-6 text-center text-gray-200 font-sans">
+        <div className="max-w-md w-full bg-[#121212] border border-white/10 rounded-3xl p-8 space-y-3 shadow-2xl">
+          <h1 className="text-2xl font-serif font-black text-amber-400">QR Ordering Disabled</h1>
+          <p className="text-sm text-gray-400 leading-relaxed">
+            Customer self-ordering via QR menu is currently turned off. Please place your order through a restaurant staff member.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (items.length === 0) {
     return (

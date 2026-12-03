@@ -6,6 +6,8 @@ import * as XLSX from 'xlsx';
 
 const MenuManagementPage = () => {
   const outletContext = useOutletContext() || {};
+  const maxMenuLimit = outletContext.license?.limits?.maxMenuItems ?? null;
+  const usedMenuCount = outletContext.usage?.menuItems ?? null;
   const [pureVeg, setPureVeg] = useState(Boolean(outletContext.pureVeg));
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -261,7 +263,7 @@ const MenuManagementPage = () => {
       fetchMenu();
       outletContext.refreshRestaurantSettings?.();
     } catch (err) {
-      alert('Error saving menu item');
+      alert(err.response?.data?.message || 'Error saving menu item');
     }
   };
 
@@ -460,7 +462,14 @@ const MenuManagementPage = () => {
               </span>
             )}
           </div>
-          <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">{menu.length} items</p>
+          <p className="text-gray-500 text-sm mt-1 uppercase tracking-widest">
+            {menu.length} items
+            {maxMenuLimit !== null && (
+              <span className={`ml-2 font-bold ${(usedMenuCount ?? menu.length) >= maxMenuLimit ? 'text-red-400' : 'text-violet-300'}`}>
+                · Limit: {usedMenuCount ?? menu.length}/{maxMenuLimit}
+              </span>
+            )}
+          </p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           <select value={sortOption} onChange={e => setSortOption(e.target.value)} className={selectCls}>
@@ -484,11 +493,19 @@ const MenuManagementPage = () => {
           <button onClick={() => setIsCategoryModalOpen(true)} className="bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all">
             Manage Categories
           </button>
-          <button onClick={() => handleOpenModal(null, true)} className="bg-amber-500/10 border border-amber-500/20 text-amber-400 hover:bg-amber-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all uppercase tracking-wider">
+          <button
+            type="button"
+            disabled={maxMenuLimit !== null && (usedMenuCount ?? menu.length) >= maxMenuLimit}
+            onClick={() => handleOpenModal(null, true)}
+            className="bg-amber-500/10 border border-amber-500/20 text-amber-400 hover:bg-amber-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed">
             + Combo Meal
           </button>
-          <button onClick={() => handleOpenModal()} className="bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider">
-            + Add Item
+          <button
+            type="button"
+            disabled={maxMenuLimit !== null && (usedMenuCount ?? menu.length) >= maxMenuLimit}
+            onClick={() => handleOpenModal()}
+            className="bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed">
+            {maxMenuLimit !== null && (usedMenuCount ?? menu.length) >= maxMenuLimit ? `Limit (${usedMenuCount ?? menu.length}/${maxMenuLimit})` : '+ Add Item'}
           </button>
         </div>
       </div>

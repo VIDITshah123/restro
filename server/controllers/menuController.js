@@ -1,5 +1,5 @@
 const db = require('../db');
-const { isPureVeg } = require('../utils/restaurantConfig');
+const { isPureVeg, checkQuota, getLicenseConfig, getUsageCounts } = require('../utils/restaurantConfig');
 
 const getMenu = (req, res) => {
   const pureVeg = isPureVeg(db);
@@ -76,6 +76,19 @@ const updateCategoryOrder = (req, res) => {
 
 const createMenuItem = (req, res) => {
   const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station = '' } = req.body;
+  const quota = checkQuota(db, {
+    limitField: 'maxMenuItems',
+    usageField: 'menuItems',
+    label: 'Menu Dishes'
+  });
+  if (!quota.allowed) {
+    return res.status(403).json({
+      success: false,
+      code: 'QUOTA_EXCEEDED',
+      message: quota.message,
+      quota
+    });
+  }
   const pureVeg = isPureVeg(db);
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : 1);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
@@ -138,6 +151,10 @@ const toggleAvailability = (req, res) => {
 const bulkImportMenu = (req, res) => {
   const { items } = req.body;
   const pureVeg = isPureVeg(db);
+  const maxMenuItems = getLicenseConfig(db).limits.maxMenuItems;
+  let remainingSlots = maxMenuItems !== null
+    ? Math.max(0, maxMenuItems - (getUsageCounts(db).menuItems || 0))
+    : Infinity;
   const insertItem = db.prepare(`
     INSERT INTO menu_items (name, description, price, cost_price, category, is_veg, tags, is_available)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1)
@@ -178,6 +195,10 @@ const bulkImportMenu = (req, res) => {
           itemId = existing.id;
           results.skipped++;
         } else {
+          if (remainingSlots <= 0) {
+            results.errors.push(`Row ${i+2} (${item.name}): Menu item quota limit (${maxMenuItems}) reached. Contact Super Admin.`);
+            continue;
+          }
           const info = insertItem.run(
             item.name, item.description || '', parseFloat(item.price), 
             parseFloat(item.cost_price) || 0, item.category, 
@@ -186,6 +207,7 @@ const bulkImportMenu = (req, res) => {
           );
           itemId = info.lastInsertRowid;
           results.imported++;
+          remainingSlots--;
         }
 
         if (item.variants && Array.isArray(item.variants)) {

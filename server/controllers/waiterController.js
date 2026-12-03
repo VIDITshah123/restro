@@ -2,6 +2,7 @@ const db = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, verifyGoogleIdToken } = require('../config/security');
+const { checkQuota, getLicenseConfig } = require('../utils/restaurantConfig');
 
 const isPinUnique = async (cleanPin, excludeWaiterId = null) => {
   const admins = db.prepare("SELECT id, pin_hash FROM admins WHERE pin_hash IS NOT NULL AND pin_hash != ''").all();
@@ -49,6 +50,20 @@ const createWaiter = async (req, res) => {
 
   if (!name || !name.trim()) {
     return res.status(400).json({ success: false, message: 'Waiter name is required' });
+  }
+
+  const quota = checkQuota(db, {
+    limitField: 'maxWaiters',
+    usageField: 'waiters',
+    label: 'Waiter Logins'
+  });
+  if (!quota.allowed) {
+    return res.status(403).json({
+      success: false,
+      code: 'QUOTA_EXCEEDED',
+      message: quota.message,
+      quota
+    });
   }
 
   let pinHash = '';
@@ -172,6 +187,10 @@ const deleteWaiter = (req, res) => {
 
 // ── Waiter: Google OAuth Login (Strictly verified ID token server-side) ──────
 const googleWaiterLogin = async (req, res) => {
+  const { features } = getLicenseConfig(db);
+  if (features.waiterPortal === false) {
+    return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'Waiter Portal is currently disabled by Super Admin.' });
+  }
   const { credential } = req.body;
   try {
     const { email: targetEmail } = await verifyGoogleIdToken(credential);
@@ -226,6 +245,10 @@ const googleWaiterLogin = async (req, res) => {
 
 // ── Waiter: Legacy ID/Password Login ─────────────────────────────────────────
 const waiterLogin = async (req, res) => {
+  const { features } = getLicenseConfig(db);
+  if (features.waiterPortal === false) {
+    return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'Waiter Portal is currently disabled by Super Admin.' });
+  }
   const { userid, password } = req.body;
   const cleanUser = String(userid || '').trim();
   if (!cleanUser || !password) {

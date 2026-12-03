@@ -1,4 +1,5 @@
 const db = require('../db');
+const { checkQuota } = require('../utils/restaurantConfig');
 
 const getTodayIST = () => {
   const d = new Date();
@@ -171,6 +172,20 @@ const createStaff = (req, res) => {
     }
     if (!mobile_number || !mobile_number.trim()) {
       return res.status(400).json({ success: false, message: 'Mobile number is required.' });
+    }
+
+    const quota = checkQuota(db, {
+      limitField: 'maxStaff',
+      usageField: 'staff',
+      label: 'Staff Roster'
+    });
+    if (!quota.allowed) {
+      return res.status(403).json({
+        success: false,
+        code: 'QUOTA_EXCEEDED',
+        message: quota.message,
+        quota
+      });
     }
 
     const effectiveJoinedDate = joined_date || getTodayIST();

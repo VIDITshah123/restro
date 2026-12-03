@@ -33,7 +33,11 @@ api.interceptors.response.use(
 
       if (!isLoginRoute && !isRedirecting) {
         isRedirecting = true;
-        const target = pathname.startsWith('/waiter') ? '/waiter/login' : '/admin/login';
+        const target = pathname.startsWith('/super-admin')
+          ? '/super-admin/login'
+          : pathname.startsWith('/waiter')
+            ? '/waiter/login'
+            : '/admin/login';
         window.location.href = target;
       }
     }

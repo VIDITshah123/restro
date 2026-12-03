@@ -2,7 +2,7 @@ const db = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/security');
-const { isPureVeg } = require('../utils/restaurantConfig');
+const { isPureVeg, checkQuota, getLicenseConfig } = require('../utils/restaurantConfig');
 
 const toSlug = (text) =>
   String(text || '')
@@ -229,6 +229,20 @@ const createKdsStation = async (req, res) => {
       return res.status(409).json({ success: false, message: `A KDS named "${cleanName}" already exists.` });
     }
 
+    const quota = checkQuota(db, {
+      limitField: 'maxKds',
+      usageField: 'kds',
+      label: 'KDS Displays'
+    });
+    if (!quota.allowed) {
+      return res.status(403).json({
+        success: false,
+        code: 'QUOTA_EXCEEDED',
+        message: quota.message,
+        quota
+      });
+    }
+
     let slug = toSlug(cleanName);
     const existingSlug = db.prepare('SELECT id FROM kds_stations WHERE slug = ?').get(slug);
     if (existingSlug) {
@@ -388,6 +402,10 @@ const deleteKdsStation = (req, res) => {
 // ── Public & KDS Staff PIN Portal Endpoints ──────────────────────────────────
 const verifyKdsPin = async (req, res) => {
   try {
+    const { features } = getLicenseConfig(db);
+    if (features.kds === false) {
+      return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'KDS Displays are disabled by Super Admin.' });
+    }
     const { pin, slug } = req.body;
     const cleanPin = validatePin(pin);
     if (!cleanPin) {

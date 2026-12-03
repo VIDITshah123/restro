@@ -8,7 +8,8 @@ const db = require('./db');
 let activeHelpRequests = [];
 
 const errorHandler = require('./middleware/errorHandler');
-const { authenticate, authorize } = require('./middleware/authMiddleware');
+const { authenticate, authorize, requireFeature } = require('./middleware/authMiddleware');
+const { getLicenseConfig } = require('./utils/restaurantConfig');
 
 const authController = require('./controllers/authController');
 const menuController = require('./controllers/menuController');
@@ -23,6 +24,7 @@ const staffController = require('./controllers/staffController');
 const settingsController = require('./controllers/settingsController');
 const shiftController = require('./controllers/shiftController');
 const kdsController = require('./controllers/kdsController');
+const superAdminController = require('./controllers/superAdminController');
 const { corsOriginValidator, enforceHttpsMiddleware } = require('./config/security');
 
 const app = express();
@@ -101,12 +103,21 @@ io.of('/waiter').on('connection', (socket) => {
 
 // Auth
 app.post('/api/auth/login', authController.login);
+app.post('/api/auth/super-admin/login', authController.superAdminLogin);
 app.post('/api/auth/google', authController.googleLogin);
 app.post('/api/auth/waiter-login', waiterController.waiterLogin);
 app.post('/api/auth/waiter-google', waiterController.googleWaiterLogin);
 app.post('/api/auth/pin-switch', authController.pinSwitch);
 app.post('/api/auth/pin', authenticate, authorize(['admin', 'manager']), authController.updateMyPin);
 app.post('/api/auth/logout', authenticate, authController.logout);
+
+// Super Admin Control Center
+app.get('/api/super-admin/overview', authenticate, authorize('superadmin'), superAdminController.getSuperAdminOverview);
+app.put('/api/super-admin/license', authenticate, authorize('superadmin'), superAdminController.updateLicenseConfig);
+app.put('/api/super-admin/store-settings', authenticate, authorize('superadmin'), superAdminController.updateStoreSettingsBySuperAdmin);
+app.post('/api/super-admin/store-accounts', authenticate, authorize('superadmin'), superAdminController.createStoreAccount);
+app.put('/api/super-admin/store-accounts/:id', authenticate, authorize('superadmin'), superAdminController.updateStoreAccount);
+app.delete('/api/super-admin/store-accounts/:id', authenticate, authorize('superadmin'), superAdminController.deleteStoreAccount);
 
 // Menu
 app.get('/api/menu', variantController.getMenuWithVariants);
@@ -168,28 +179,28 @@ app.patch('/api/kot/:id/status', authenticate, kotController.updateKotStatus);
 app.delete('/api/kot/history/clear', authenticate, authorize('admin'), orderController.clearKotHistory);
 
 // Multi-KDS Displays & PIN-Secured KDS Portal
-app.get('/api/kds/stations-list', authenticate, authorize(['admin', 'manager', 'kitchen']), kdsController.getStationsList);
-app.get('/api/kds', authenticate, authorize(['admin', 'manager']), kdsController.listKdsStations);
-app.post('/api/kds/reset-legacy-stations', authenticate, authorize('admin'), kdsController.resetLegacyStations);
-app.post('/api/kds', authenticate, authorize('admin'), kdsController.createKdsStation);
-app.put('/api/kds/:id', authenticate, authorize('admin'), kdsController.updateKdsStation);
-app.delete('/api/kds/:id', authenticate, authorize('admin'), kdsController.deleteKdsStation);
+app.get('/api/kds/stations-list', authenticate, authorize(['admin', 'manager', 'kitchen']), requireFeature('kds', { allowSuperAdmin: true }), kdsController.getStationsList);
+app.get('/api/kds', authenticate, authorize(['admin', 'manager']), requireFeature('kds', { allowSuperAdmin: true }), kdsController.listKdsStations);
+app.post('/api/kds/reset-legacy-stations', authenticate, authorize('admin'), requireFeature('kds', { allowSuperAdmin: true }), kdsController.resetLegacyStations);
+app.post('/api/kds', authenticate, authorize('admin'), requireFeature('kds', { allowSuperAdmin: true }), kdsController.createKdsStation);
+app.put('/api/kds/:id', authenticate, authorize('admin'), requireFeature('kds', { allowSuperAdmin: true }), kdsController.updateKdsStation);
+app.delete('/api/kds/:id', authenticate, authorize('admin'), requireFeature('kds', { allowSuperAdmin: true }), kdsController.deleteKdsStation);
 app.post('/api/kds/auth/verify-pin', kdsController.verifyKdsPin);
-app.get('/api/kds/station/:slug/public-info', kdsController.getKdsPublicInfo);
-app.get('/api/kds/station/:slug/kot', kdsController.kdsAuth, kdsController.getStationKots);
-app.get('/api/kds/station/:slug/history', kdsController.kdsAuth, kdsController.getStationHistory);
-app.patch('/api/kds/station/:slug/kot/:id/status', kdsController.kdsAuth, kdsController.updateStationKotStatus);
+app.get('/api/kds/station/:slug/public-info', requireFeature('kds'), kdsController.getKdsPublicInfo);
+app.get('/api/kds/station/:slug/kot', requireFeature('kds'), kdsController.kdsAuth, kdsController.getStationKots);
+app.get('/api/kds/station/:slug/history', requireFeature('kds'), kdsController.kdsAuth, kdsController.getStationHistory);
+app.patch('/api/kds/station/:slug/kot/:id/status', requireFeature('kds'), kdsController.kdsAuth, kdsController.updateStationKotStatus);
 
 // Analytics
-app.get('/api/analytics/comprehensive', authenticate, authorize('admin'), analyticsController.getComprehensiveAnalytics);
-app.get('/api/analytics/top-dishes', authenticate, authorize('admin'), analyticsController.getTopDishes);
+app.get('/api/analytics/comprehensive', authenticate, authorize('admin'), requireFeature('analyticsAi', { allowSuperAdmin: true }), analyticsController.getComprehensiveAnalytics);
+app.get('/api/analytics/top-dishes', authenticate, authorize('admin'), requireFeature('analyticsAi', { allowSuperAdmin: true }), analyticsController.getTopDishes);
 
 // Waiters (Admin CRUD & Waiter Self-Service)
-app.get('/api/waiters', authenticate, authorize('admin'), waiterController.getWaiters);
-app.post('/api/waiters', authenticate, authorize('admin'), waiterController.createWaiter);
-app.put('/api/waiters/:id', authenticate, authorize('admin'), waiterController.updateWaiter);
-app.delete('/api/waiters/:id', authenticate, authorize('admin'), waiterController.deleteWaiter);
-app.get('/api/waiters/my-orders', authenticate, waiterController.getWaiterLiveOrders);
+app.get('/api/waiters', authenticate, authorize('admin'), requireFeature('waiterPortal', { allowSuperAdmin: true }), waiterController.getWaiters);
+app.post('/api/waiters', authenticate, authorize('admin'), requireFeature('waiterPortal', { allowSuperAdmin: true }), waiterController.createWaiter);
+app.put('/api/waiters/:id', authenticate, authorize('admin'), requireFeature('waiterPortal', { allowSuperAdmin: true }), waiterController.updateWaiter);
+app.delete('/api/waiters/:id', authenticate, authorize('admin'), requireFeature('waiterPortal', { allowSuperAdmin: true }), waiterController.deleteWaiter);
+app.get('/api/waiters/my-orders', authenticate, requireFeature('waiterPortal', { allowSuperAdmin: true }), waiterController.getWaiterLiveOrders);
 
 // Billing — get all unbilled orders for a table
 app.get('/api/billing/pending', authenticate, authorize(['admin', 'manager']), orderController.getPendingBills);
@@ -198,7 +209,7 @@ app.post('/api/billing/:tableId/generate', authenticate, authorize(['admin', 'ma
 app.post('/api/billing/:tableId/request', orderController.requestBillByTable);
 
 // Customer Reports
-app.post('/api/reports', reportController.createReport);
+app.post('/api/reports', requireFeature('receiptFunnel'), reportController.createReport);
 app.get('/api/reports/active', authenticate, authorize(['admin', 'manager']), reportController.getActiveReports);
 app.get('/api/reports/history', authenticate, authorize(['admin', 'manager']), reportController.getReportsHistory);
 app.delete('/api/reports/history/clear', authenticate, authorize('admin'), reportController.clearReportsHistory);
@@ -206,47 +217,54 @@ app.get('/api/reports/table/:tableId', authenticate, authorize(['admin', 'manage
 app.patch('/api/reports/:id/resolve', authenticate, authorize(['admin', 'manager']), reportController.resolveReport);
 
 // Staff Roster & Attendance & Overtime & Payroll Adjustments/Payouts
-app.get('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), staffController.getDailyAttendance);
-app.post('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), staffController.markAttendance);
-app.get('/api/staff/attendance/monthly', authenticate, authorize(['admin', 'manager']), staffController.getMonthlyAttendanceGrid);
-app.get('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), staffController.getOvertimeRecords);
-app.post('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), staffController.addOvertime);
-app.delete('/api/staff/overtime/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteOvertime);
-app.get('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), staffController.getAdjustments);
-app.post('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), staffController.addAdjustment);
-app.delete('/api/staff/adjustments/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteAdjustment);
-app.get('/api/staff/roster/summary', authenticate, authorize(['admin', 'manager']), staffController.getMonthRosterSummary);
-app.post('/api/staff/payroll/pay', authenticate, authorize('admin'), staffController.payStaffSalary);
-app.delete('/api/staff/payroll/pay/:id', authenticate, authorize('admin'), staffController.voidStaffPayout);
-app.get('/api/staff', authenticate, authorize(['admin', 'manager']), staffController.getAllStaff);
-app.post('/api/staff', authenticate, authorize(['admin', 'manager']), staffController.createStaff);
-app.get('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.getStaffById);
-app.put('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.updateStaff);
-app.delete('/api/staff/:id', authenticate, authorize(['admin', 'manager']), staffController.deleteStaff);
+app.get('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getDailyAttendance);
+app.post('/api/staff/attendance/daily', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.markAttendance);
+app.get('/api/staff/attendance/monthly', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getMonthlyAttendanceGrid);
+app.get('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getOvertimeRecords);
+app.post('/api/staff/overtime', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.addOvertime);
+app.delete('/api/staff/overtime/:id', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.deleteOvertime);
+app.get('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getAdjustments);
+app.post('/api/staff/adjustments', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.addAdjustment);
+app.delete('/api/staff/adjustments/:id', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.deleteAdjustment);
+app.get('/api/staff/roster/summary', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getMonthRosterSummary);
+app.post('/api/staff/payroll/pay', authenticate, authorize('admin'), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.payStaffSalary);
+app.delete('/api/staff/payroll/pay/:id', authenticate, authorize('admin'), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.voidStaffPayout);
+app.get('/api/staff', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getAllStaff);
+app.post('/api/staff', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.createStaff);
+app.get('/api/staff/:id', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.getStaffById);
+app.put('/api/staff/:id', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.updateStaff);
+app.delete('/api/staff/:id', authenticate, authorize(['admin', 'manager']), requireFeature('staffRoster', { allowSuperAdmin: true }), staffController.deleteStaff);
 
 // Restaurant Settings & Public Digital Receipt / Review Funnel
 app.get('/api/settings/billing-config', settingsController.getPublicBillingConfig);
 app.get('/api/settings', authenticate, authorize(['admin', 'manager']), settingsController.getSettings);
 app.put('/api/settings', authenticate, authorize('admin'), settingsController.updateSettings);
-app.get('/api/public/receipt/:sessionId', settingsController.getPublicReceipt);
-app.post('/api/public/receipt/:sessionId/feedback', settingsController.submitReceiptFeedback);
+app.get('/api/public/receipt/:sessionId', requireFeature('receiptFunnel', { allowSuperAdmin: true }), settingsController.getPublicReceipt);
+app.post('/api/public/receipt/:sessionId/feedback', requireFeature('receiptFunnel'), settingsController.submitReceiptFeedback);
 
 // Cash Register Shifts & Day-End Z-Report
-app.get('/api/shifts/current', authenticate, authorize(['admin', 'manager']), shiftController.getCurrentShift);
-app.post('/api/shifts/open', authenticate, authorize(['admin', 'manager']), shiftController.openShift);
-app.patch('/api/shifts/float', authenticate, authorize(['admin', 'manager']), shiftController.updateOpeningFloat);
-app.post('/api/shifts/payout', authenticate, authorize(['admin', 'manager']), shiftController.addCashPayout);
-app.delete('/api/shifts/payout/:id', authenticate, authorize(['admin', 'manager']), shiftController.deleteCashPayout);
-app.post('/api/shifts/close', authenticate, authorize(['admin', 'manager']), shiftController.closeShift);
-app.get('/api/shifts/history', authenticate, authorize(['admin', 'manager']), shiftController.getShiftHistory);
-app.post('/api/shifts/reset-register', authenticate, authorize('admin'), shiftController.resetCashRegister);
-app.delete('/api/shifts/:id', authenticate, authorize('admin'), shiftController.deleteShiftHistoryItem);
+app.get('/api/shifts/current', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.getCurrentShift);
+app.post('/api/shifts/open', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.openShift);
+app.patch('/api/shifts/float', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.updateOpeningFloat);
+app.post('/api/shifts/payout', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.addCashPayout);
+app.delete('/api/shifts/payout/:id', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.deleteCashPayout);
+app.post('/api/shifts/close', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.closeShift);
+app.get('/api/shifts/history', authenticate, authorize(['admin', 'manager']), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.getShiftHistory);
+app.post('/api/shifts/reset-register', authenticate, authorize('admin'), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.resetCashRegister);
+app.delete('/api/shifts/:id', authenticate, authorize('admin'), requireFeature('shiftsZreport', { allowSuperAdmin: true }), shiftController.deleteShiftHistoryItem);
 
 // --- AI Service Proxy with Resilient Fallbacks --- //
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
 const AI_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
 
 app.use('/api/ai', async (req, res) => {
+  if (getLicenseConfig(db).features.analyticsAi === false) {
+    if (req.path.includes('trending')) return res.json({ success: true, trending: [] });
+    if (req.path.includes('recommendations')) return res.json({ success: true, recommendations: [] });
+    if (req.path.includes('frequently-with')) return res.json({ success: true, suggestions: [] });
+    if (req.path.includes('peak-hours')) return res.json({ success: true, hourlyVolume: new Array(24).fill(0), hasData: false, sampleOrders: 0 });
+    return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'AI Analytics is disabled by Super Admin.' });
+  }
   try {
     const url = `${AI_URL}${req.originalUrl.replace('/api/ai', '/ai')}`;
     const options = {

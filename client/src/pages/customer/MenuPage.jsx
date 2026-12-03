@@ -18,6 +18,7 @@ const MenuPage = () => {
   const [activeCategory, setActiveCategory] = useState('All');
   const [isVegOnly, setIsVegOnly] = useState(false);
   const [pureVeg, setPureVeg] = useState(false);
+  const [qrMenuEnabled, setQrMenuEnabled] = useState(true);
   const [cartPurgedNotice, setCartPurgedNotice] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -118,6 +119,13 @@ const MenuPage = () => {
         ? Boolean(overridePureVeg)
         : Boolean(cfgRes?.data?.data?.pureVeg ?? menuRes.data?.pureVeg);
 
+      const feats = cfgRes?.data?.data?.features || {};
+      const qrEnabled = feats.qrMenu !== false;
+      setQrMenuEnabled(qrEnabled);
+      if (!qrEnabled) return;
+
+      const aiEnabled = feats.analyticsAi !== false;
+
       setPureVeg(nextPureVeg);
       if (nextPureVeg) {
         setIsVegOnly(false);
@@ -136,18 +144,23 @@ const MenuPage = () => {
       setCategories(nextCats);
       setActiveCategory(prev => (nextCats.includes(prev) ? prev : 'All'));
 
-      try {
-        const trendRes = await api.get('/ai/trending');
-        setTrending(trendRes.data?.trending || []);
-      } catch {
-        setTrending([]);
-      }
+      if (aiEnabled) {
+        try {
+          const trendRes = await api.get('/ai/trending');
+          setTrending(trendRes.data?.trending || []);
+        } catch {
+          setTrending([]);
+        }
 
-      try {
-        const cartItemIds = (useCartStore.getState().items || []).map(i => i.menuItemId);
-        const recRes = await api.post('/ai/recommendations', { cartItemIds });
-        setRecommendations(recRes.data?.recommendations || []);
-      } catch {
+        try {
+          const cartItemIds = (useCartStore.getState().items || []).map(i => i.menuItemId);
+          const recRes = await api.post('/ai/recommendations', { cartItemIds });
+          setRecommendations(recRes.data?.recommendations || []);
+        } catch {
+          setRecommendations([]);
+        }
+      } else {
+        setTrending([]);
         setRecommendations([]);
       }
     } catch (err) {
@@ -233,6 +246,13 @@ const MenuPage = () => {
 
     socket.on('settings:restaurantUpdated', (payload) => {
       fetchMenuCatalog(payload?.pureVeg ?? null);
+    });
+
+    socket.on('settings:licenseUpdated', (payload) => {
+      if (payload?.features?.qrMenu !== undefined) {
+        setQrMenuEnabled(payload.features.qrMenu !== false);
+      }
+      fetchMenuCatalog();
     });
 
     socket.on('menu:updated', () => {
@@ -362,6 +382,19 @@ const MenuPage = () => {
     if (a.is_available === b.is_available) return 0;
     return a.is_available ? -1 : 1;
   });
+
+  if (!qrMenuEnabled) {
+    return (
+      <div className="min-h-screen bg-[#0d0d0d] flex items-center justify-center p-6 text-center text-gray-200 font-sans">
+        <div className="max-w-md w-full bg-[#121212] border border-white/10 rounded-3xl p-8 space-y-3 shadow-2xl">
+          <h1 className="text-2xl font-serif font-black text-amber-400">QR Code Menu Unavailable</h1>
+          <p className="text-sm text-gray-400 leading-relaxed">
+            Self-service QR code ordering is currently disabled for this restaurant. Please place your order with our dining staff.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0d0d0d] pb-32 font-sans selection:bg-amber-900 selection:text-amber-100 text-gray-200">

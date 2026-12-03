@@ -30,10 +30,12 @@ import ReportsPage from './pages/admin/ReportsPage';
 import CancellationLogPage from './pages/admin/CancellationLogPage';
 import TaxSettingsPage from './pages/admin/TaxSettingsPage';
 import KdsManagementPage from './pages/admin/KdsManagementPage';
+import SuperAdminLogin from './pages/superadmin/SuperAdminLogin';
+import SuperAdminDashboard from './pages/superadmin/SuperAdminDashboard';
 
-const ProtectedRoute = ({ children, roles }) => {
+const ProtectedRoute = ({ children, roles, loginPath = '/admin/login' }) => {
   const { token, role } = useAuthStore();
-  if (!token) return <Navigate to="/admin/login" />;
+  if (!token) return <Navigate to={loginPath} />;
   if (roles && !roles.includes(role)) return <Navigate to="/" />;
   return children;
 };
@@ -50,10 +52,18 @@ function App() {
           <Route path="/order-status/:orderId" element={<OrderStatusPage />} />
           <Route path="/receipt/:sessionId" element={<ReceiptFunnelPage />} />
 
-          {/* Admin Portal */}
+          {/* Super Admin Master Console */}
+          <Route path="/super-admin/login" element={<SuperAdminLogin />} />
+          <Route path="/super-admin" element={
+            <ProtectedRoute roles={['superadmin']} loginPath="/super-admin/login">
+              <SuperAdminDashboard />
+            </ProtectedRoute>
+          } />
+
+          {/* Admin Portal (accessible to admin, manager & superadmin) */}
           <Route path="/admin/login" element={<AdminLogin />} />
           <Route path="/admin" element={
-            <ProtectedRoute roles={['admin', 'manager']}>
+            <ProtectedRoute roles={['admin', 'manager', 'superadmin']}>
               <AdminLayout />
             </ProtectedRoute>
           }>
@@ -75,12 +85,12 @@ function App() {
 
           {/* Kitchen Portal */}
           <Route path="/kitchen" element={
-            <ProtectedRoute roles={['admin', 'kitchen']}>
+            <ProtectedRoute roles={['admin', 'kitchen', 'superadmin']}>
               <KOTBoard />
             </ProtectedRoute>
           } />
           <Route path="/kitchen/history" element={
-            <ProtectedRoute roles={['admin', 'kitchen']}>
+            <ProtectedRoute roles={['admin', 'kitchen', 'superadmin']}>
               <KOTHistory />
             </ProtectedRoute>
           } />

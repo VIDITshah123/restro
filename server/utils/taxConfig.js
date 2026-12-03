@@ -1,3 +1,5 @@
+const { getLicenseConfig } = require('./restaurantConfig');
+
 const DEFAULT_CHARGES = [
   { id: 'cgst', name: 'CGST', type: 'percent', rate: 2.5, enabled: true, applyTo: 'all' },
   { id: 'sgst', name: 'SGST', type: 'percent', rate: 2.5, enabled: true, applyTo: 'all' },
@@ -66,12 +68,16 @@ const getBillingConfig = (db) => {
     }
   }
 
+  const license = getLicenseConfig(db);
+
   return {
     taxesEnabled,
     charges,
     restaurantName: map.restaurant_name || 'Yummy Bites',
     gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1',
-    pureVeg
+    pureVeg,
+    features: license.features,
+    limits: license.limits
   };
 };
 

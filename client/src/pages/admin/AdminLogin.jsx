@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuthStore } from '../../store';
 import api from '../../api';
 import { motion } from 'framer-motion';
@@ -221,6 +221,12 @@ const AdminLogin = () => {
               )}
             </motion.button>
           </form>
+
+          <div className="pt-3 border-t border-white/5 text-center">
+            <Link to="/super-admin/login" className="text-xs text-gray-500 hover:text-violet-400 transition-colors">
+              Super Admin Console →
+            </Link>
+          </div>
         </div>
       </motion.div>
       <PinSwitchModal isOpen={showPinLogin} onClose={() => setShowPinLogin(false)} />

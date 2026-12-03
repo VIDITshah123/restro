@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -45,6 +46,8 @@ const getDayOfWeekName = (dateStr) => {
 };
 
 const StaffRosterPage = () => {
+  const { license } = useOutletContext() || {};
+  const maxStaffLimit = license?.limits?.maxStaff ?? null;
   const [activeTab, setActiveTab] = useState('attendance'); // 'attendance' | 'directory' | 'overtime' | 'payroll'
   const [attendanceView, setAttendanceView] = useState('daily'); // 'daily' | 'monthly'
   const [staffList, setStaffList] = useState([]);
@@ -683,7 +686,12 @@ const StaffRosterPage = () => {
               Staff Roster & Payroll
             </h1>
             <p className="text-gray-500 text-[11px] uppercase tracking-widest mt-0.5">
-              Shifts, Attendance Matrix, Advances & Monthly Settlement
+              Shifts, Attendance Matrix, Advances &amp; Monthly Settlement
+              {maxStaffLimit !== null && (
+                <span className={`ml-2 font-bold ${staffList.length >= maxStaffLimit ? 'text-red-400' : 'text-violet-300'}`}>
+                  · Limit: {staffList.length}/{maxStaffLimit}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -702,10 +710,13 @@ const StaffRosterPage = () => {
             <Clock size={14} /> Log Overtime
           </button>
           <button
+            type="button"
+            disabled={maxStaffLimit !== null && staffList.length >= maxStaffLimit}
+            title={maxStaffLimit !== null && staffList.length >= maxStaffLimit ? `Staff Roster limit reached (${staffList.length}/${maxStaffLimit})` : 'Add Staff'}
             onClick={openAddStaff}
-            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-3.5 sm:px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(245,158,11,0.25)] cursor-pointer"
+            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-3.5 sm:px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(245,158,11,0.25)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <UserPlus size={15} strokeWidth={2.5} /> Add Staff
+            <UserPlus size={15} strokeWidth={2.5} /> {maxStaffLimit !== null && staffList.length >= maxStaffLimit ? `Limit (${staffList.length}/${maxStaffLimit})` : 'Add Staff'}
           </button>
         </div>
       </motion.div>

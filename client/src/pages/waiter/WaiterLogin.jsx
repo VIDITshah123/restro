@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, Loader2, UtensilsCrossed, KeyRound } from 'lucide-react';
+import { Eye, EyeOff, Loader2, UtensilsCrossed, KeyRound, Lock } from 'lucide-react';
 import api from '../../api';
 import { useAuthStore } from '../../store';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -14,8 +14,17 @@ const WaiterLogin = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showPinLogin, setShowPinLogin] = useState(false);
+  const [waiterEnabled, setWaiterEnabled] = useState(true);
   const googleBtnRef = useRef(null);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+
+  useEffect(() => {
+    api.get('/settings/billing-config').then(res => {
+      if (res.data?.data?.features?.waiterPortal === false) {
+        setWaiterEnabled(false);
+      }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!googleClientId || !googleBtnRef.current) return;
@@ -73,6 +82,20 @@ const WaiterLogin = () => {
       setLoading(false);
     }
   };
+
+  if (!waiterEnabled) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] text-gray-200 flex items-center justify-center p-4 text-center">
+        <div className="max-w-sm w-full bg-[#0f0f0f] border border-white/10 rounded-3xl p-8 space-y-3 shadow-2xl">
+          <Lock size={28} className="mx-auto text-violet-400" />
+          <h1 className="text-xl font-serif font-black text-white">Waiter Portal Disabled</h1>
+          <p className="text-xs text-gray-400 leading-relaxed">
+            The Waiter Terminal is currently disabled in the store plan by Super Admin.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-4 relative overflow-hidden">

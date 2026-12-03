@@ -1,6 +1,6 @@
 const db = require('../db');
 const { getBillingConfig, validateAndNormalizeCharges } = require('../utils/taxConfig');
-const { getNonVegDishCount } = require('../utils/restaurantConfig');
+const { getNonVegDishCount, getLicenseConfig, getUsageCounts } = require('../utils/restaurantConfig');
 
 const getSettings = (req, res) => {
   try {
@@ -18,7 +18,10 @@ const getSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
-        nonVegDishCount: getNonVegDishCount(db)
+        nonVegDishCount: getNonVegDishCount(db),
+        features: billingConfig.features,
+        limits: billingConfig.limits,
+        usage: getUsageCounts(db)
       }
     });
   } catch (err) {
@@ -47,6 +50,33 @@ const updateSettings = (req, res) => {
   ];
 
   try {
+    const isSuperAdmin = req.user?.role === 'superadmin';
+    const { features } = getLicenseConfig(db);
+
+    const touchesTaxSettings =
+      updates.taxesEnabled !== undefined ||
+      updates.billing_taxes_enabled !== undefined ||
+      updates.charges !== undefined ||
+      updates.billing_charges_config !== undefined ||
+      updates.gstin !== undefined;
+
+    if (!isSuperAdmin && touchesTaxSettings && features.taxConfig === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'Tax & Service Charge settings are locked by Super Admin.'
+      });
+    }
+
+    const touchesPureVeg = updates.pureVeg !== undefined || updates.pure_veg !== undefined;
+    if (!isSuperAdmin && touchesPureVeg && features.pureVegToggle === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'Pure Veg mode toggle is locked by Super Admin.'
+      });
+    }
+
     let nextTaxesEnabled;
     if (updates.taxesEnabled !== undefined) {
       nextTaxesEnabled = updates.taxesEnabled ? 'true' : 'false';
@@ -120,7 +150,10 @@ const updateSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
-        nonVegDishCount
+        nonVegDishCount,
+        features: billingConfig.features,
+        limits: billingConfig.limits,
+        usage: getUsageCounts(db)
       },
       message: 'Settings saved successfully.'
     });

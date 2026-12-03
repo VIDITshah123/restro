@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor, Leaf } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor, Leaf, ShieldCheck, Lock } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -88,6 +88,8 @@ const AdminLayout = () => {
   const [pureVeg, setPureVeg] = useState(false);
   const [nonVegDishCount, setNonVegDishCount] = useState(0);
   const [updatingPureVeg, setUpdatingPureVeg] = useState(false);
+  const [license, setLicense] = useState({ features: {}, limits: {} });
+  const [usage, setUsage] = useState({});
   const socketRef = useRef(null);
   const helpRequestsRef = useRef([]);
 
@@ -98,6 +100,10 @@ const AdminLayout = () => {
       const nextPureVeg = Boolean(d.pureVeg);
       setPureVeg(nextPureVeg);
       setNonVegDishCount(Number(d.nonVegDishCount) || 0);
+      if (d.features || d.limits) {
+        setLicense({ features: d.features || {}, limits: d.limits || {} });
+      }
+      if (d.usage) setUsage(d.usage);
       return { pureVeg: nextPureVeg, nonVegDishCount: Number(d.nonVegDishCount) || 0 };
     } catch (e) {
       console.error('Error fetching restaurant settings:', e);
@@ -105,8 +111,10 @@ const AdminLayout = () => {
     }
   }, []);
 
+  const canChangePureVeg = role === 'superadmin' || (role === 'admin' && license.features?.pureVegToggle !== false);
+
   const handleSetPureVeg = async (targetPureVeg) => {
-    if (role !== 'admin' || targetPureVeg === pureVeg || updatingPureVeg) return;
+    if (!canChangePureVeg || targetPureVeg === pureVeg || updatingPureVeg) return;
 
     const latest = await fetchSettingsState();
     const hiddenCount = latest.nonVegDishCount || 0;
@@ -228,6 +236,16 @@ const AdminLayout = () => {
       );
     });
 
+    socket.on('settings:licenseUpdated', (payload) => {
+      if (!payload) return;
+      setLicense({
+        features: payload.features || {},
+        limits: payload.limits || {}
+      });
+      if (payload.usage) setUsage(payload.usage);
+      window.dispatchEvent(new CustomEvent('restaurantConfigUpdated', { detail: { license: payload } }));
+    });
+
     socket.on('report:new', () => {
       setUnreadReportsCount(prev => prev + 1);
     });
@@ -281,21 +299,37 @@ const AdminLayout = () => {
     };
   }, []);
 
-  const navItems = [
+  const isSuperAdmin = role === 'superadmin';
+  const feats = license.features || {};
+
+  const allNavItems = [
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Orders', path: '/admin/orders', icon: ListOrdered },
     { name: 'Menu', path: '/admin/menu', icon: MenuSquare },
     { name: 'Tables', path: '/admin/tables', icon: Grid },
-    { name: 'Staff Roster', path: '/admin/staff-roster', icon: CalendarDays },
-    { name: 'Waiters', path: '/admin/waiters', icon: Users },
-    { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
-    { name: 'KOT History', path: '/admin/kot-history', icon: History },
-    { name: 'KDS Displays', path: '/admin/kds', icon: Monitor },
-    { name: 'Reports', path: '/admin/reports', icon: Flag },
+    { name: 'Staff Roster', path: '/admin/staff-roster', icon: CalendarDays, featureKey: 'staffRoster' },
+    { name: 'Waiters', path: '/admin/waiters', icon: Users, featureKey: 'waiterPortal' },
+    { name: 'Analytics', path: '/admin/analytics', icon: BarChart3, featureKey: 'analyticsAi' },
+    { name: 'KOT History', path: '/admin/kot-history', icon: History, featureKey: 'kds' },
+    { name: 'KDS Displays', path: '/admin/kds', icon: Monitor, featureKey: 'kds' },
+    { name: 'Reports', path: '/admin/reports', icon: Flag, featureKey: 'receiptFunnel' },
     { name: 'Cancellations', path: '/admin/cancellations', icon: XCircle },
-    { name: 'Shift / Z-Report', path: '/admin/shifts', icon: Wallet },
-    { name: 'Tax & Charges', path: '/admin/taxes', icon: Percent },
+    { name: 'Shift / Z-Report', path: '/admin/shifts', icon: Wallet, featureKey: 'shiftsZreport' },
+    { name: 'Tax & Charges', path: '/admin/taxes', icon: Percent, featureKey: 'taxConfig', superAdminAlways: true },
   ];
+
+  const navItems = allNavItems.filter(item => {
+    if (!item.featureKey) return true;
+    if (isSuperAdmin && item.superAdminAlways) return true;
+    return feats[item.featureKey] !== false;
+  });
+
+  const activeNavRule = allNavItems.find(item => location.pathname === item.path);
+  const currentRouteBlocked = Boolean(
+    activeNavRule?.featureKey &&
+    !(isSuperAdmin && activeNavRule.superAdminAlways) &&
+    feats[activeNavRule.featureKey] === false
+  );
 
   const renderSidebarContent = (onNavClick) => (
     <>
@@ -430,33 +464,43 @@ const AdminLayout = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap justify-end">
+            {isSuperAdmin && (
+              <Link
+                to="/super-admin"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-violet-200 text-[11px] font-black uppercase tracking-wider transition-all"
+              >
+                <ShieldCheck size={13} className="text-violet-300" />
+                <span>Super Admin Console</span>
+              </Link>
+            )}
+
             {/* Restaurant Diet Mode Toggle (Pure Veg vs Veg & Non-Veg) */}
             <div
               className="flex items-center bg-[#151515] border border-white/10 rounded-full p-0.5 shadow-inner"
-              title={role === 'admin' ? 'Set whether restaurant is Pure Veg or Veg & Non-Veg' : 'Only Admin can change restaurant mode'}
+              title={canChangePureVeg ? 'Set whether restaurant is Pure Veg or Veg & Non-Veg' : 'Food mode is locked by Super Admin'}
             >
               <button
                 type="button"
-                disabled={role !== 'admin' || updatingPureVeg}
+                disabled={!canChangePureVeg || updatingPureVeg}
                 onClick={() => handleSetPureVeg(true)}
                 className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
                   pureVeg
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
                     : 'text-gray-400 hover:text-gray-200 border border-transparent'
-                } ${role !== 'admin' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+                } ${!canChangePureVeg ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 <Leaf size={12} className={pureVeg ? 'text-emerald-400' : 'text-gray-500'} />
                 <span>Pure Veg</span>
               </button>
               <button
                 type="button"
-                disabled={role !== 'admin' || updatingPureVeg}
+                disabled={!canChangePureVeg || updatingPureVeg}
                 onClick={() => handleSetPureVeg(false)}
                 className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
                   !pureVeg
                     ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
                     : 'text-gray-400 hover:text-gray-200 border border-transparent'
-                } ${role !== 'admin' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+                } ${!canChangePureVeg ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 <span className="hidden sm:inline">Veg &amp; Non-Veg</span>
                 <span className="sm:hidden">Veg + Non-Veg</span>
@@ -485,7 +529,21 @@ const AdminLayout = () => {
         </header>
 
         <div className="flex-1 overflow-auto">
-          <Outlet context={{ pureVeg, nonVegDishCount, refreshRestaurantSettings: fetchSettingsState }} />
+          {currentRouteBlocked ? (
+            <div className="min-h-[70vh] flex items-center justify-center p-6">
+              <div className="max-w-md w-full bg-[#0f0f0f] border border-white/10 rounded-3xl p-8 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center mx-auto text-violet-300">
+                  <Lock size={22} />
+                </div>
+                <h2 className="text-xl font-serif font-black text-white">Module Disabled</h2>
+                <p className="text-xs text-gray-400 leading-relaxed">
+                  The <strong className="text-gray-200">{activeNavRule?.name}</strong> module is not enabled for this store instance. Contact your Super Admin to activate it.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <Outlet context={{ pureVeg, nonVegDishCount, license, usage, refreshRestaurantSettings: fetchSettingsState }} />
+          )}
         </div>
 
         <AppDialog dialogState={dialogState} closeDialog={closeDialog} />

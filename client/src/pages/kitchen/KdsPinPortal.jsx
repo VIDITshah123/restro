@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
-import { Monitor, Delete, ArrowRight, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Monitor, Delete, ArrowRight, ShieldCheck, AlertCircle, Lock } from 'lucide-react';
 
 export const KDS_TOKEN_KEY = (slug) => `kds_token_${slug}`;
 
@@ -10,7 +10,16 @@ const KdsPinPortal = () => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [kdsEnabled, setKdsEnabled] = useState(true);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    api.get('/settings/billing-config').then(res => {
+      if (res.data?.data?.features?.kds === false) {
+        setKdsEnabled(false);
+      }
+    }).catch(() => {});
+  }, []);
 
   const appendDigit = (d) => {
     setError('');
@@ -42,6 +51,20 @@ const KdsPinPortal = () => {
       setLoading(false);
     }
   };
+
+  if (!kdsEnabled) {
+    return (
+      <div className="min-h-screen bg-[#080808] text-gray-200 flex items-center justify-center p-4 text-center">
+        <div className="max-w-sm w-full bg-[#0f0f0f] border border-white/10 rounded-3xl p-8 space-y-3 shadow-2xl">
+          <Lock size={28} className="mx-auto text-violet-400" />
+          <h1 className="text-xl font-serif font-black text-white">KDS Portal Disabled</h1>
+          <p className="text-xs text-gray-400 leading-relaxed">
+            Multi-KDS displays are currently disabled in the store plan by Super Admin.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#080808] text-gray-200 flex items-center justify-center p-4">

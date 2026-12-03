@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -20,6 +21,8 @@ const COLOR_OPTIONS = [
 const getColorMeta = (key) => COLOR_OPTIONS.find(c => c.key === key) || COLOR_OPTIONS[0];
 
 const KdsManagementPage = () => {
+  const { license, refreshRestaurantSettings } = useOutletContext() || {};
+  const maxKdsLimit = license?.limits?.maxKds ?? null;
   const [stations, setStations] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [unlinkedStations, setUnlinkedStations] = useState([]);
@@ -166,6 +169,7 @@ const KdsManagementPage = () => {
       }
       setShowModal(false);
       fetchKds();
+      refreshRestaurantSettings?.();
     } catch (err) {
       setFormError(err.response?.data?.message || 'Failed to save KDS station.');
     } finally {
@@ -216,7 +220,12 @@ const KdsManagementPage = () => {
               KDS Displays & PIN Access
             </h1>
             <p className="text-gray-500 text-xs uppercase tracking-widest mt-0.5">
-              Create Kitchen Stations, Route Dishes & Set PIN Security
+              Create Kitchen Stations, Route Dishes &amp; Set PIN Security
+              {maxKdsLimit !== null && (
+                <span className={`ml-2 font-bold ${stations.length >= maxKdsLimit ? 'text-red-400' : 'text-violet-300'}`}>
+                  · Limit: {stations.length}/{maxKdsLimit}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -238,10 +247,13 @@ const KdsManagementPage = () => {
             <KeyRound size={14} /> Open KDS PIN Gate
           </a>
           <button
+            type="button"
+            disabled={maxKdsLimit !== null && stations.length >= maxKdsLimit}
+            title={maxKdsLimit !== null && stations.length >= maxKdsLimit ? `KDS limit reached (${stations.length}/${maxKdsLimit})` : 'Create KDS Display'}
             onClick={() => openCreateModal()}
-            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(245,158,11,0.25)] cursor-pointer"
+            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(245,158,11,0.25)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Plus size={16} strokeWidth={2.5} /> Create KDS
+            <Plus size={16} strokeWidth={2.5} /> {maxKdsLimit !== null && stations.length >= maxKdsLimit ? `Limit (${stations.length}/${maxKdsLimit})` : 'Create KDS'}
           </button>
         </div>
       </motion.div>

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -19,6 +20,10 @@ const STATUS_CONFIG = {
 const CAPACITIES = [2, 4, 6, 8];
 
 const TablesPage = () => {
+  const { license, refreshRestaurantSettings } = useOutletContext() || {};
+  const maxTablesLimit = license?.limits?.maxTables ?? null;
+  const qrMenuEnabled = license?.features?.qrMenu !== false;
+  const onlineDeliveryEnabled = license?.features?.onlineDelivery !== false;
   const [tables, setTables] = useState([]);
   const [groups, setGroups] = useState([]);
   const [filterStatus, setFilterStatus] = useState('all');
@@ -246,6 +251,7 @@ const TablesPage = () => {
       setNewTableNumber(''); setNewTableCapacity(4); setNewTableGroupId(''); setNewTableSlug('');
       setShowAddTableModal(false);
       fetchTables();
+      refreshRestaurantSettings?.();
     } catch (err) {
       setAddTableError(err.response?.data?.message || 'Error creating table.');
     }
@@ -602,6 +608,14 @@ const TablesPage = () => {
             <span className="text-red-400 font-bold">{counts.hold} active orders</span>
             <span className="text-gray-600">·</span>
             <span className="text-gray-500">{counts.total} total</span>
+            {maxTablesLimit !== null && (
+              <>
+                <span className="text-gray-600">·</span>
+                <span className={`font-bold ${counts.total >= maxTablesLimit ? 'text-red-400' : 'text-violet-300'}`}>
+                  Limit: {counts.total}/{maxTablesLimit}
+                </span>
+              </>
+            )}
             {directOrders.length > 0 && (
               <>
                 <span className="text-gray-600">·</span>
@@ -613,7 +627,7 @@ const TablesPage = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => setIsPlaceOrderOpen(true)}
             className="flex items-center gap-2 bg-[#0f0f0f] border border-amber-500/40 hover:bg-amber-500/10 text-amber-400 font-bold px-4 py-2.5 rounded-xl transition-all text-sm uppercase tracking-wider cursor-pointer">
-            <ShoppingBag size={15} /> Takeaway / Delivery
+            <ShoppingBag size={15} /> {onlineDeliveryEnabled ? 'Takeaway / Delivery' : 'Create Order'}
           </button>
           <button onClick={() => setShowMergeModal(true)}
             className="flex items-center gap-2 bg-[#0f0f0f] border border-blue-500/30 hover:bg-blue-500/10 text-blue-400 font-bold px-4 py-2.5 rounded-xl transition-all text-sm uppercase tracking-wider cursor-pointer">
@@ -623,12 +637,22 @@ const TablesPage = () => {
             className="flex items-center gap-2 bg-[#0f0f0f] border border-purple-500/30 hover:bg-purple-500/10 text-purple-400 font-bold px-4 py-2.5 rounded-xl transition-all text-sm uppercase tracking-wider cursor-pointer">
             <Layers size={15} /> Add Group
           </button>
-          <button onClick={() => { setAddTableError(''); setShowAddTableModal(true); }}
-            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-bold px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider cursor-pointer">
-            <Plus size={16} strokeWidth={2.5} /> Add Table
+          <button
+            type="button"
+            disabled={maxTablesLimit !== null && counts.total >= maxTablesLimit}
+            title={maxTablesLimit !== null && counts.total >= maxTablesLimit ? `Table limit reached (${counts.total}/${maxTablesLimit})` : 'Create a new dining table'}
+            onClick={() => { setAddTableError(''); setShowAddTableModal(true); }}
+            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-bold px-5 py-2.5 rounded-xl shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_25px_rgba(245,158,11,0.35)] transition-all text-sm uppercase tracking-wider cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+            <Plus size={16} strokeWidth={2.5} /> {maxTablesLimit !== null && counts.total >= maxTablesLimit ? `Limit (${counts.total}/${maxTablesLimit})` : 'Add Table'}
           </button>
         </div>
       </motion.div>
+
+      {!qrMenuEnabled && (
+        <div className="mb-5 bg-violet-500/10 border border-violet-500/25 rounded-2xl px-4 py-3 text-xs text-violet-200 flex items-center justify-between gap-3">
+          <span>QR Code Customer Menu is currently disabled by Super Admin — table QR codes and customer ordering links are hidden.</span>
+        </div>
+      )}
 
       {/* Groups Summary */}
       {groups.length > 0 && (
@@ -831,8 +855,8 @@ const TablesPage = () => {
                 </div>
               )}
 
-              {/* QR & Menu URL */}
-              {table.qr_code_url && (
+              {/* QR & Menu URL (only shown when QR Code Menu feature is enabled) */}
+              {qrMenuEnabled && table.qr_code_url && (
                 <div className="flex flex-col items-center mb-3">
                   <div className="bg-white rounded-xl p-1.5 mb-1.5">
                     <img src={table.qr_code_url} alt={`QR for ${table.table_number}`} className="w-20 h-20" />
@@ -908,10 +932,12 @@ const TablesPage = () => {
                 )}
 
                 <div className="flex gap-2">
-                  <button onClick={() => downloadQR(table)}
-                    className="flex-1 bg-white/5 text-gray-400 border border-white/10 font-medium text-xs py-2 rounded-xl hover:bg-white/10 hover:text-gray-200 transition-colors flex items-center justify-center gap-1 cursor-pointer">
-                    <Download size={11} /> QR
-                  </button>
+                  {qrMenuEnabled && (
+                    <button onClick={() => downloadQR(table)}
+                      className="flex-1 bg-white/5 text-gray-400 border border-white/10 font-medium text-xs py-2 rounded-xl hover:bg-white/10 hover:text-gray-200 transition-colors flex items-center justify-center gap-1 cursor-pointer">
+                      <Download size={11} /> QR
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditTableModal(table)}

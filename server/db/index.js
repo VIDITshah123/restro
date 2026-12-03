@@ -1,6 +1,7 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
+const bcrypt = require('bcrypt');
 
 const dbPath = path.join(__dirname, '..', 'data', 'restaurant.db');
 
@@ -81,5 +82,27 @@ const runMigrations = () => {
 };
 
 runMigrations();
+
+const ensureDefaultSuperAdmin = () => {
+  try {
+    const existing = db.prepare("SELECT id FROM admins WHERE role = 'superadmin' LIMIT 1").get();
+    if (!existing) {
+      const email = (process.env.SUPER_ADMIN_EMAIL || 'superadmin@restro.com').trim().toLowerCase();
+      const rawPassword = process.env.SUPER_ADMIN_PASSWORD || 'superadmin123';
+      const hash = bcrypt.hashSync(rawPassword, 10);
+      const emailTaken = db.prepare('SELECT id FROM admins WHERE LOWER(email) = LOWER(?)').get(email);
+      if (emailTaken) {
+        db.prepare("UPDATE admins SET role = 'superadmin', name = COALESCE(NULLIF(name, ''), 'Super Admin') WHERE id = ?").run(emailTaken.id);
+      } else {
+        db.prepare("INSERT INTO admins (email, password_hash, role, name) VALUES (?, ?, 'superadmin', 'Super Admin')").run(email, hash);
+      }
+      console.log(`Super Admin account ensured: ${email}`);
+    }
+  } catch (err) {
+    console.error('Error ensuring default super admin:', err);
+  }
+};
+
+ensureDefaultSuperAdmin();
 
 module.exports = db;

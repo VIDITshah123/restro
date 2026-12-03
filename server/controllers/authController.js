@@ -2,6 +2,7 @@ const db = require('../db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, verifyGoogleIdToken } = require('../config/security');
+const { getLicenseConfig } = require('../utils/restaurantConfig');
 
 const login = async (req, res) => {
   const { email, password } = req.body;
@@ -22,6 +23,35 @@ const login = async (req, res) => {
   const token = jwt.sign({ id: user.id, role: user.role, email: user.email, name: user.name || user.email }, JWT_SECRET, { expiresIn: '8h' });
 
   res.json({ success: true, data: { token, role: user.role, email: user.email, name: user.name || user.email } });
+};
+
+const superAdminLogin = async (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ success: false, message: 'Email and password required' });
+  }
+
+  const user = db.prepare('SELECT * FROM admins WHERE LOWER(email) = LOWER(?)').get(email.trim());
+  if (!user) {
+    return res.status(401).json({ success: false, message: 'Invalid credentials' });
+  }
+
+  const isMatch = await bcrypt.compare(password, user.password_hash);
+  if (!isMatch) {
+    return res.status(401).json({ success: false, message: 'Invalid credentials' });
+  }
+
+  if (user.role !== 'superadmin') {
+    return res.status(403).json({ success: false, message: 'Access denied. Super Admin privileges required.' });
+  }
+
+  const token = jwt.sign(
+    { id: user.id, role: user.role, email: user.email, name: user.name || 'Super Admin' },
+    JWT_SECRET,
+    { expiresIn: '12h' }
+  );
+
+  res.json({ success: true, data: { token, role: user.role, email: user.email, name: user.name || 'Super Admin' } });
 };
 
 // Admin Google Auth Login (Strictly verified ID token server-side)
@@ -58,8 +88,8 @@ const pinSwitch = async (req, res) => {
   const cleanPin = String(pin).trim();
 
   try {
-    // Check admins first
-    const admins = db.prepare("SELECT * FROM admins WHERE pin_hash IS NOT NULL AND pin_hash != ''").all();
+    // Check admins first (never allow PIN quick-switch into superadmin)
+    const admins = db.prepare("SELECT * FROM admins WHERE pin_hash IS NOT NULL AND pin_hash != '' AND role != 'superadmin'").all();
     for (const admin of admins) {
       const matched = await bcrypt.compare(cleanPin, admin.pin_hash);
       if (matched) {
@@ -93,6 +123,10 @@ const pinSwitch = async (req, res) => {
     for (const waiter of waiters) {
       const matched = await bcrypt.compare(cleanPin, waiter.pin_hash);
       if (matched) {
+        const { features } = getLicenseConfig(db);
+        if (features.waiterPortal === false) {
+          return res.status(403).json({ success: false, code: 'FEATURE_DISABLED', message: 'Waiter Portal is currently disabled by Super Admin.' });
+        }
         const permissions = {
           can_place_order: Boolean(waiter.can_place_order !== 0),
           can_cancel_order: Boolean(waiter.can_cancel_order),
@@ -159,4 +193,4 @@ const logout = (req, res) => {
   res.json({ success: true, message: 'Logged out successfully' });
 };
 
-module.exports = { login, googleLogin, pinSwitch, updateMyPin, logout };
+module.exports = { login, superAdminLogin, googleLogin, pinSwitch, updateMyPin, logout };

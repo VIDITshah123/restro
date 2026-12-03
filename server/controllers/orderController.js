@@ -2,7 +2,7 @@ const db = require('../db');
 const kotService = require('../services/kotService');
 const { resolveMergedGroup } = require('./tableController');
 const { getBillingConfig, computeTaxesAndCharges } = require('../utils/taxConfig');
-const { isPureVeg } = require('../utils/restaurantConfig');
+const { isPureVeg, getLicenseConfig } = require('../utils/restaurantConfig');
 
 const findBlockedNonVegItems = (items) => {
   if (!isPureVeg(db) || !Array.isArray(items) || items.length === 0) return [];
@@ -179,6 +179,22 @@ const createOrder = (req, res) => {
   const effectiveWaiterId = waiterId || (req.user?.role === 'waiter' ? req.user.id : null);
 
   try {
+    const { features } = getLicenseConfig(db);
+    if ((source === 'customer' || !req.headers.authorization) && features.qrMenu === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'QR Code Menu self-ordering is currently disabled by Super Admin.'
+      });
+    }
+    if ((orderType === 'takeaway' || orderType === 'delivery' || Boolean(isOnline)) && features.onlineDelivery === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'Takeaway, Delivery, and Online ordering channels are disabled by Super Admin.'
+      });
+    }
+
     const blockedNonVeg = findBlockedNonVegItems(items);
     if (blockedNonVeg.length > 0) {
       return res.status(400).json({
@@ -935,6 +951,22 @@ const addItemsToOrder = (req, res) => {
   }
 
   try {
+    const { features } = getLicenseConfig(db);
+    if ((source === 'customer' || !req.headers.authorization) && features.qrMenu === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'QR Code Menu self-ordering is currently disabled by Super Admin.'
+      });
+    }
+    if ((orderType === 'takeaway' || orderType === 'delivery' || Boolean(isOnline)) && features.onlineDelivery === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'FEATURE_DISABLED',
+        message: 'Takeaway, Delivery, and Online ordering channels are disabled by Super Admin.'
+      });
+    }
+
     const blockedNonVeg = findBlockedNonVegItems(items);
     if (blockedNonVeg.length > 0) {
       return res.status(400).json({
