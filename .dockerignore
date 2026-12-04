@@ -1,0 +1,13 @@
+node_modules/
+client/
+.git/
+server/data/
+server/.env
+client/.env
+ai-service/.env
+ai-service/venv/
+ai-service/__pycache__/
+*.log
+.vscode/
+.netlify/
+DEPLOYMENT.md

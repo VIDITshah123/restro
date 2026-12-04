@@ -866,7 +866,7 @@ const TablesPage = () => {
                     target="_blank"
                     rel="noreferrer"
                     className="text-[10px] font-mono text-amber-500/80 hover:text-amber-400 bg-white/5 border border-white/5 hover:border-amber-500/30 rounded-lg px-2 py-0.5 max-w-[180px] truncate transition-all text-center"
-                    title={`http://localhost:5173/menu/${table.slug || table.id}`}
+                    title={`${window.location.origin}/menu/${table.slug || table.id}`}
                   >
                     /menu/{table.slug || table.id} ↗
                   </a>
@@ -1007,7 +1007,7 @@ const TablesPage = () => {
                     Custom Menu URL (After /menu/)
                   </label>
                   <div className="flex items-center bg-[#1a1a1a] border border-white/10 rounded-xl px-3 py-2 text-xs focus-within:border-amber-500/50">
-                    <span className="text-gray-500 font-mono text-[11px] select-none shrink-0">http://localhost:5173/menu/</span>
+                    <span className="text-gray-500 font-mono text-[11px] select-none shrink-0">{window.location.origin}/menu/</span>
                     <input
                       type="text"
                       value={newTableSlug}

@@ -31,10 +31,38 @@ const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
 
+// Public health check endpoints (for Koyeb / OCI / load-balancer probes before CORS/HTTPS redirect checks)
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', uptime: Math.floor(process.uptime()), turso: db.getTursoStatus() });
+});
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', uptime: Math.floor(process.uptime()), turso: db.getTursoStatus() });
+});
+
 // Enforce HTTPS & security headers in production + explicit CORS origin allowlist
 app.use(enforceHttpsMiddleware);
 app.use(cors({ origin: corsOriginValidator, credentials: true }));
 app.use(express.json());
+
+// Trigger debounced Turso sync after mutating API requests cleanly
+app.use((req, res, next) => {
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+    !req.path.startsWith('/api/ai') &&
+    !req.path.startsWith('/api/auth/login') &&
+    !req.path.startsWith('/api/auth/super-admin/login') &&
+    !req.path.startsWith('/api/auth/waiter-login') &&
+    !req.path.startsWith('/api/auth/pin-switch') &&
+    !req.path.startsWith('/api/auth/logout')
+  ) {
+    res.on('finish', () => {
+      if (res.statusCode < 500) {
+        db.scheduleTursoSync();
+      }
+    });
+  }
+  next();
+});
 
 // Set up Socket.IO with CORS allowlist
 const io = new Server(server, {
@@ -299,6 +327,28 @@ app.use('/api/ai', async (req, res) => {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+
+db.initDatabase()
+  .then(() => {
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Failed to initialize database:', err);
+    process.exit(1);
+  });
+
+const handleShutdown = async (signal) => {
+  console.log(`[${signal}] Flushing Turso sync and shutting down...`);
+  try {
+    await db.flushTursoSync();
+  } catch (err) {
+    console.error('Error flushing Turso on shutdown:', err);
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+};
+
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+process.on('SIGINT', () => handleShutdown('SIGINT'));

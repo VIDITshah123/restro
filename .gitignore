@@ -27,6 +27,7 @@ server/data/
 client/dist/
 client/build/
 server/dist/
+.netlify/
 
 # IDE & OS Files
 .vscode/

@@ -55,6 +55,10 @@ const enforceHttpsMiddleware = (req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
+  if (req.path === '/health' || req.path === '/api/health') {
+    return next();
+  }
+
   const shouldEnforce = isProduction || process.env.FORCE_HTTPS === 'true';
   if (!shouldEnforce) return next();
 

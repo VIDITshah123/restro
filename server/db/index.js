@@ -2,6 +2,14 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcrypt');
+const {
+  isTursoConfigured,
+  pullFromTurso,
+  pushToTurso,
+  scheduleSync,
+  flushSync,
+  getTursoStatus
+} = require('./tursoSync');
 
 const dbPath = path.join(__dirname, '..', 'data', 'restaurant.db');
 
@@ -81,8 +89,6 @@ const runMigrations = () => {
   }
 };
 
-runMigrations();
-
 const ensureDefaultSuperAdmin = () => {
   try {
     const existing = db.prepare("SELECT id FROM admins WHERE role = 'superadmin' LIMIT 1").get();
@@ -103,6 +109,45 @@ const ensureDefaultSuperAdmin = () => {
   }
 };
 
-ensureDefaultSuperAdmin();
+let initialized = false;
+let initPromise = null;
+let syncInterval = null;
+
+const bootstrapLocal = () => {
+  if (initialized) return;
+  runMigrations();
+  ensureDefaultSuperAdmin();
+  initialized = true;
+};
+
+// Always run local setup synchronously for local/non-Turso usage so existing require('./db') works seamlessly
+if (!isTursoConfigured()) {
+  bootstrapLocal();
+}
+
+const initDatabase = async () => {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    if (isTursoConfigured()) {
+      await pullFromTurso(db);
+    }
+    bootstrapLocal();
+    if (isTursoConfigured()) {
+      await pushToTurso(db, { force: true });
+      if (!syncInterval) {
+        syncInterval = setInterval(() => {
+          pushToTurso(db);
+        }, 60000);
+        syncInterval.unref?.();
+      }
+    }
+  })();
+  return initPromise;
+};
+
+db.initDatabase = initDatabase;
+db.scheduleTursoSync = (delayMs) => scheduleSync(db, delayMs);
+db.flushTursoSync = () => flushSync(db);
+db.getTursoStatus = getTursoStatus;
 
 module.exports = db;

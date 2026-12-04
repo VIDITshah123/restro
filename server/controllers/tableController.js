@@ -14,6 +14,13 @@ const slugify = (text) => {
     .replace(/-+$/, '');
 };
 
+const resolveClientMenuUrl = (req, slug) => {
+  const configured = (process.env.CLIENT_URL || '').trim();
+  const reqOrigin = (req.get('origin') || '').trim();
+  const baseUrl = (configured || reqOrigin || `${req.protocol || 'http'}://${req.get('host') || 'localhost:5173'}`).replace(/\/+$/, '');
+  return `${baseUrl}/menu/${slug}`;
+};
+
 /**
  * Resolves the root primary table ID and all active table IDs in a merged group.
  * Always follows merged_with_id links up to the primary table (cycle-safe).
@@ -198,10 +205,8 @@ const createTable = async (req, res) => {
       tableId = info.lastInsertRowid;
     }
 
-    // Generate QR code pointing to custom slug URL
-    const host = req.get('host') || 'localhost:5173';
-    const protocol = req.protocol || 'http';
-    const menuUrl = `${protocol}://${host}/menu/${slug}`;
+    // Generate QR code pointing to frontend menu URL (CLIENT_URL in production)
+    const menuUrl = resolveClientMenuUrl(req, slug);
     const qr_code_url = await qrcode.toDataURL(menuUrl);
 
     db.prepare('UPDATE tables SET qr_code_url = ? WHERE id = ?').run(qr_code_url, tableId);
@@ -285,9 +290,7 @@ const updateTable = async (req, res) => {
       slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
     }
 
-    const host = req.get('host') || 'localhost:5173';
-    const protocol = req.protocol || 'http';
-    const menuUrl = `${protocol}://${host}/menu/${slug}`;
+    const menuUrl = resolveClientMenuUrl(req, slug);
     const qr_code_url = await qrcode.toDataURL(menuUrl);
 
     db.prepare(`

@@ -8,7 +8,10 @@ class Recommender:
         self.matrix = None
         self.item_index = {}
         self._last_signature = None
-        self._ensure_fresh()
+        try:
+            self._ensure_fresh()
+        except Exception as err:
+            print(f"[AI Recommender] Deferring initial matrix build: {err}")
 
     def _is_pure_veg(self, cursor=None):
         close_after = False
