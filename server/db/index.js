@@ -58,6 +58,16 @@ const runMigrations = () => {
 
   // Idempotent column guarantees for upgrade features
   try {
+    // Legacy schema parity for clean fresh-boot databases
+    db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)');
+    ensureColumn('tables', 'updated_at', "TEXT DEFAULT ''");
+    ensureColumn('menu_items', 'is_archived', 'INTEGER DEFAULT 0');
+    ensureColumn('orders', 'customer_name', 'TEXT');
+    ensureColumn('order_items', 'variant_id', 'INTEGER REFERENCES menu_item_variants(id)');
+    ensureColumn('kot', 'customer_name', "TEXT DEFAULT ''");
+    ensureColumn('kot', 'customer_phone', "TEXT DEFAULT ''");
+    ensureColumn('kot', 'customer_address', "TEXT DEFAULT ''");
+
     // Discounts & Complimentary controls
     ensureColumn('orders', 'subtotal_amount', 'REAL DEFAULT 0');
     ensureColumn('orders', 'discount_type', "TEXT DEFAULT 'none'");

@@ -71,9 +71,11 @@ const ensureTableQrCodesForBaseUrl = async (db, baseUrl) => {
   }
 
   db.transaction(() => {
-    const updStmt = db.prepare("UPDATE tables SET qr_code_url = ?, updated_at = datetime('now') WHERE id = ?");
-    for (const u of updates) {
-      updStmt.run(u.qrDataUrl, u.id);
+    if (updates.length > 0) {
+      const updStmt = db.prepare("UPDATE tables SET qr_code_url = ?, updated_at = datetime('now') WHERE id = ?");
+      for (const u of updates) {
+        updStmt.run(u.qrDataUrl, u.id);
+      }
     }
     if (needsBulkRefresh) {
       db.prepare(`

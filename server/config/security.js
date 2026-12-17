@@ -38,12 +38,24 @@ const getAllowedOrigins = () => {
 
 const ALLOWED_ORIGINS = getAllowedOrigins();
 
+const ALLOWED_NETLIFY_SUFFIXES = ALLOWED_ORIGINS
+  .filter((o) => /^https:\/\/[a-z0-9-]+\.netlify\.app$/i.test(o))
+  .map((o) => `--${o.replace(/^https:\/\//i, '').toLowerCase()}`);
+
 const corsOriginValidator = (origin, callback) => {
   // Allow same-origin / server-to-server / curl without Origin in dev only
   if (!origin) {
     return callback(null, !isProduction);
   }
   if (ALLOWED_ORIGINS.includes(origin)) {
+    return callback(null, true);
+  }
+  // Allow Netlify deploy permalinks / previews belonging to an explicitly allowlisted *.netlify.app site
+  const lower = origin.toLowerCase();
+  if (
+    lower.startsWith('https://') &&
+    ALLOWED_NETLIFY_SUFFIXES.some((suffix) => lower.endsWith(suffix) && /^https:\/\/[a-z0-9-]+--/.test(lower))
+  ) {
     return callback(null, true);
   }
   return callback(new Error(`CORS blocked for origin: ${origin}`));
