@@ -1,0 +1,2 @@
+# Keep shell scripts Unix LF on all platforms so Ubuntu/EC2 executes cleanly
+*.sh text eol=lf
