@@ -95,6 +95,45 @@ const checkQuota = (db, { limitField, usageField, label, extra = 1 }) => {
   return { allowed: true, limit, current };
 };
 
+const getCostPriceStatus = (db, { includeItems = false } = {}) => {
+  const pureVeg = isPureVeg(db);
+  const vegClause = pureVeg ? 'AND is_veg = 1' : '';
+
+  const counts = db
+    .prepare(
+      `SELECT
+         COUNT(*) as totalDishes,
+         SUM(CASE WHEN cost_price IS NULL OR cost_price <= 0 THEN 1 ELSE 0 END) as pendingCount
+       FROM menu_items
+       WHERE is_hidden = 0 ${vegClause}`
+    )
+    .get();
+
+  const totalDishes = Number(counts?.totalDishes || 0);
+  const pendingCount = Number(counts?.pendingCount || 0);
+  const reportsUnlocked = pendingCount === 0;
+
+  let pendingItems = [];
+  if (includeItems && pendingCount > 0) {
+    pendingItems = db
+      .prepare(
+        `SELECT id, name, category, price, COALESCE(cost_price, 0) as cost_price, is_veg
+         FROM menu_items
+         WHERE is_hidden = 0 ${vegClause} AND (cost_price IS NULL OR cost_price <= 0)
+         ORDER BY category ASC, name ASC`
+      )
+      .all();
+  }
+
+  return {
+    reportsUnlocked,
+    pendingCount,
+    totalDishes,
+    completedCount: Math.max(0, totalDishes - pendingCount),
+    ...(includeItems ? { pendingItems } : {})
+  };
+};
+
 module.exports = {
   FEATURE_KEY_MAP,
   LIMIT_KEY_MAP,
@@ -104,4 +143,5 @@ module.exports = {
   getLicenseConfig,
   getUsageCounts,
   checkQuota,
+  getCostPriceStatus,
 };

@@ -1,5 +1,5 @@
 const db = require('../db');
-const { isPureVeg } = require('../utils/restaurantConfig');
+const { isPureVeg, getCostPriceStatus } = require('../utils/restaurantConfig');
 
 // ── Get all variants for an item ──────────────────────────────────────────────
 const getVariants = (req, res) => {
@@ -54,7 +54,7 @@ const getMenuWithVariants = (req, res) => {
     variants: variantMap[item.id] || []
   }));
 
-  res.json({ success: true, data: result, pureVeg });
+  res.json({ success: true, data: result, pureVeg, costPriceStatus: getCostPriceStatus(db) });
 };
 
 module.exports = { getVariants, createVariant, updateVariant, deleteVariant, getMenuWithVariants };

@@ -90,6 +90,7 @@ const AdminLayout = () => {
   const [updatingPureVeg, setUpdatingPureVeg] = useState(false);
   const [license, setLicense] = useState({ features: {}, limits: {} });
   const [usage, setUsage] = useState({});
+  const [costPriceStatus, setCostPriceStatus] = useState({ reportsUnlocked: true, pendingCount: 0, totalDishes: 0 });
   const socketRef = useRef(null);
   const helpRequestsRef = useRef([]);
 
@@ -104,6 +105,7 @@ const AdminLayout = () => {
         setLicense({ features: d.features || {}, limits: d.limits || {} });
       }
       if (d.usage) setUsage(d.usage);
+      if (d.costPriceStatus) setCostPriceStatus(d.costPriceStatus);
       return { pureVeg: nextPureVeg, nonVegDishCount: Number(d.nonVegDishCount) || 0 };
     } catch (e) {
       console.error('Error fetching restaurant settings:', e);
@@ -246,6 +248,21 @@ const AdminLayout = () => {
       window.dispatchEvent(new CustomEvent('restaurantConfigUpdated', { detail: { license: payload } }));
     });
 
+    socket.on('menu:costStatusUpdated', (status) => {
+      if (!status) return;
+      setCostPriceStatus(status);
+      window.dispatchEvent(new CustomEvent('costStatusUpdated', { detail: status }));
+    });
+
+    const handleLocalCostUpdate = (e) => {
+      if (e?.detail) {
+        setCostPriceStatus(e.detail);
+      } else {
+        fetchSettingsState();
+      }
+    };
+    window.addEventListener('costStatusUpdated', handleLocalCostUpdate);
+
     socket.on('report:new', () => {
       setUnreadReportsCount(prev => prev + 1);
     });
@@ -291,6 +308,7 @@ const AdminLayout = () => {
     return () => {
       window.removeEventListener('storage', checkRequests);
       window.removeEventListener('billRequestsUpdated', checkRequests);
+      window.removeEventListener('costStatusUpdated', handleLocalCostUpdate);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
       clearInterval(intervalId);
@@ -542,7 +560,7 @@ const AdminLayout = () => {
               </div>
             </div>
           ) : (
-            <Outlet context={{ pureVeg, nonVegDishCount, license, usage, refreshRestaurantSettings: fetchSettingsState }} />
+            <Outlet context={{ pureVeg, nonVegDishCount, license, usage, costPriceStatus, refreshRestaurantSettings: fetchSettingsState }} />
           )}
         </div>
 

@@ -1,12 +1,18 @@
 const db = require('../db');
-const { isPureVeg, checkQuota, getLicenseConfig, getUsageCounts } = require('../utils/restaurantConfig');
+const { isPureVeg, checkQuota, getLicenseConfig, getUsageCounts, getCostPriceStatus } = require('../utils/restaurantConfig');
+
+const emitCostStatus = (req) => {
+  if (req.io) {
+    req.io.of('/admin').emit('menu:costStatusUpdated', getCostPriceStatus(db));
+  }
+};
 
 const getMenu = (req, res) => {
   const pureVeg = isPureVeg(db);
   const items = pureVeg
     ? db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0 AND is_veg = 1').all()
     : db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0').all();
-  res.json({ success: true, data: items, pureVeg });
+  res.json({ success: true, data: items, pureVeg, costPriceStatus: getCostPriceStatus(db) });
 };
 
 const getCategories = (req, res) => {
@@ -97,13 +103,14 @@ const createMenuItem = (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const info = insert.run(
-    name, description, price, cost_price || 0, category, image_url,
+    name, description, price, Math.max(0, parseFloat(cost_price) || 0), category, image_url,
     effectiveIsVeg,
     serializedTags,
     is_available !== undefined ? is_available : 1,
     station || ''
   );
-  res.json({ success: true, data: { id: info.lastInsertRowid } });
+  emitCostStatus(req);
+  res.json({ success: true, data: { id: info.lastInsertRowid }, costPriceStatus: getCostPriceStatus(db) });
 };
 
 const updateMenuItem = (req, res) => {
@@ -114,13 +121,15 @@ const updateMenuItem = (req, res) => {
   const nextStation = station !== undefined ? station : (existing?.station || '');
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : (existing?.is_veg ?? 1));
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
+  const parsedCost = Math.max(0, parseFloat(cost_price) || 0);
   const update = db.prepare(`
     UPDATE menu_items 
     SET name=?, description=?, price=?, cost_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, cost_price || 0, category, image_url, effectiveIsVeg, serializedTags, is_available, nextStation, id);
-  res.json({ success: true });
+  update.run(name, description, price, parsedCost, category, image_url, effectiveIsVeg, serializedTags, is_available, nextStation, id);
+  emitCostStatus(req);
+  res.json({ success: true, costPriceStatus: getCostPriceStatus(db) });
 };
 
 const deleteMenuItem = (req, res) => {
@@ -132,7 +141,8 @@ const deleteMenuItem = (req, res) => {
     // If it fails due to constraint (e.g., ordered before), soft delete
     db.prepare("UPDATE menu_items SET is_hidden = 1, updated_at=datetime('now') WHERE id=?").run(id);
   }
-  res.json({ success: true });
+  emitCostStatus(req);
+  res.json({ success: true, costPriceStatus: getCostPriceStatus(db) });
 };
 
 const toggleAvailability = (req, res) => {
@@ -225,7 +235,53 @@ const bulkImportMenu = (req, res) => {
     }
   })();
 
-  res.json({ success: true, data: results });
+  emitCostStatus(req);
+  res.json({ success: true, data: results, costPriceStatus: getCostPriceStatus(db) });
+};
+
+const getPendingCostItems = (req, res) => {
+  try {
+    res.json({ success: true, data: getCostPriceStatus(db, { includeItems: true }) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const bulkUpdateCostPrices = (req, res) => {
+  const { updates } = req.body || {};
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return res.status(400).json({ success: false, message: 'Provide at least one item cost price update.' });
+  }
+
+  try {
+    const stmt = db.prepare("UPDATE menu_items SET cost_price = ?, updated_at = datetime('now') WHERE id = ? AND is_hidden = 0");
+    let updatedCount = 0;
+
+    db.transaction(() => {
+      for (const entry of updates) {
+        const id = parseInt(entry?.id, 10);
+        const cost = Number(entry?.cost_price);
+        if (!id || !Number.isFinite(cost) || cost <= 0) {
+          throw new Error('Every saved cost price must be greater than 0.');
+        }
+        const info = stmt.run(parseFloat(cost.toFixed(2)), id);
+        if (info.changes > 0) updatedCount += 1;
+      }
+    })();
+
+    const status = getCostPriceStatus(db, { includeItems: true });
+    emitCostStatus(req);
+    res.json({
+      success: true,
+      updatedCount,
+      data: status,
+      message: status.reportsUnlocked
+        ? 'All pending cost prices saved! Revenue & profit reports are now unlocked.'
+        : `Updated ${updatedCount} item(s). ${status.pendingCount} pending item(s) remaining.`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message || 'Failed to update cost prices.' });
+  }
 };
 
 module.exports = {
@@ -238,5 +294,7 @@ module.exports = {
   updateMenuItem,
   deleteMenuItem,
   toggleAvailability,
-  bulkImportMenu
+  bulkImportMenu,
+  getPendingCostItems,
+  bulkUpdateCostPrices,
 };

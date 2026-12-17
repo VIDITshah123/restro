@@ -1,4 +1,5 @@
 const db = require('../db');
+const { getCostPriceStatus } = require('../utils/restaurantConfig');
 
 const buildLocalDateFilter = (start, end, alias = '') => {
   const col = alias ? `${alias}.placed_at` : 'placed_at';
@@ -40,6 +41,8 @@ const getComprehensiveAnalytics = (req, res) => {
   );
 
   try {
+    const costPriceStatus = getCostPriceStatus(db, { includeItems: true });
+
     // 1. High-Level Summary (Filtered Range / All Time)
     const summary = db.prepare(`
       SELECT
@@ -60,6 +63,28 @@ const getComprehensiveAnalytics = (req, res) => {
       WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${todayFilter}
     `).get(...todayParams);
 
+    if (!costPriceStatus.reportsUnlocked) {
+      return res.json({
+        success: true,
+        data: {
+          costPriceStatus,
+          summary: { totalOrders: summary.totalOrders, revenue: null, avgOrderValue: null },
+          todaySummary: { totalOrders: todaySummary.totalOrders, revenue: null },
+          paymentBreakdown: [],
+          profitData: { grossSales: null, totalCost: null, netProfit: null, locked: true },
+          todayProfitData: { grossSales: null, totalCost: null, netProfit: null, locked: true },
+          topDishes: [],
+          leastDishes: [],
+          categoryPerformance: [],
+          dailyTrend: [],
+          revenue7Days: [],
+          channelBreakdown: [],
+          waiterLeaderboard: [],
+          tableLeaderboard: [],
+        }
+      });
+    }
+
     // 2. Payment Method Breakdown (respects date filter)
     const paymentBreakdown = db.prepare(`
       SELECT COALESCE(NULLIF(TRIM(payment_method), ''), 'Unspecified') as payment_method,
@@ -71,11 +96,11 @@ const getComprehensiveAnalytics = (req, res) => {
       ORDER BY revenue DESC
     `).all(...params);
 
-    // 3. Profit & Margin Tracking
+    // 3. Profit & Margin Tracking (falls back to current menu_items.cost_price if historical order item had 0)
     const profitData = db.prepare(`
       SELECT
         COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
-        COALESCE(SUM(oi.cost_price * oi.quantity), 0) as totalCost
+        COALESCE(SUM(COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) * oi.quantity), 0) as totalCost
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
@@ -88,7 +113,7 @@ const getComprehensiveAnalytics = (req, res) => {
     const todayProfitData = db.prepare(`
       SELECT
         COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
-        COALESCE(SUM(oi.cost_price * oi.quantity), 0) as totalCost
+        COALESCE(SUM(COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) * oi.quantity), 0) as totalCost
       FROM order_items oi
       JOIN menu_items m ON oi.menu_item_id = m.id
       JOIN orders o ON oi.order_id = o.id
@@ -198,6 +223,7 @@ const getComprehensiveAnalytics = (req, res) => {
     res.json({
       success: true,
       data: {
+        costPriceStatus,
         summary,
         todaySummary,
         paymentBreakdown,
@@ -221,6 +247,10 @@ const getComprehensiveAnalytics = (req, res) => {
 
 const getTopDishes = (req, res) => {
   try {
+    const costPriceStatus = getCostPriceStatus(db);
+    if (!costPriceStatus.reportsUnlocked) {
+      return res.json({ success: true, data: [], costPriceStatus });
+    }
     const limit = req.query.limit ? parseInt(req.query.limit, 10) : 10;
     const start = (req.query.start || '').trim();
     const end = (req.query.end || '').trim();
@@ -240,7 +270,7 @@ const getTopDishes = (req, res) => {
     `;
 
     const dishPerformance = db.prepare(query).all(...oParams, limit);
-    res.json({ success: true, data: dishPerformance });
+    res.json({ success: true, data: dishPerformance, costPriceStatus });
   } catch (error) {
     console.error(error);
     res.status(500).json({ success: false, message: 'Failed to fetch top dishes' });

@@ -1,6 +1,6 @@
 const db = require('../db');
 const { getBillingConfig, validateAndNormalizeCharges } = require('../utils/taxConfig');
-const { getNonVegDishCount, getLicenseConfig, getUsageCounts } = require('../utils/restaurantConfig');
+const { getNonVegDishCount, getLicenseConfig, getUsageCounts, getCostPriceStatus } = require('../utils/restaurantConfig');
 
 const getSettings = (req, res) => {
   try {
@@ -21,7 +21,8 @@ const getSettings = (req, res) => {
         nonVegDishCount: getNonVegDishCount(db),
         features: billingConfig.features,
         limits: billingConfig.limits,
-        usage: getUsageCounts(db)
+        usage: getUsageCounts(db),
+        costPriceStatus: getCostPriceStatus(db)
       }
     });
   } catch (err) {
@@ -139,6 +140,7 @@ const updateSettings = (req, res) => {
         req.io.of('/waiter').emit('settings:restaurantUpdated', dietPayload);
         req.io.of('/customer').emit('settings:restaurantUpdated', dietPayload);
         req.io.of('/kitchen').emit('settings:restaurantUpdated', dietPayload);
+        req.io.of('/admin').emit('menu:costStatusUpdated', getCostPriceStatus(db));
       }
     }
 
@@ -153,7 +155,8 @@ const updateSettings = (req, res) => {
         nonVegDishCount,
         features: billingConfig.features,
         limits: billingConfig.limits,
-        usage: getUsageCounts(db)
+        usage: getUsageCounts(db),
+        costPriceStatus: getCostPriceStatus(db)
       },
       message: 'Settings saved successfully.'
     });

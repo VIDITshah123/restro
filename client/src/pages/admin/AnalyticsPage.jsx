@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
 import {
@@ -6,6 +7,7 @@ import {
   PieChart, Pie, Cell, CartesianGrid, AreaChart, Area
 } from 'recharts';
 import SafeChartContainer from '../../components/common/SafeChartContainer';
+import PendingCostLockCard from '../../components/admin/PendingCostLockCard';
 import {
   Download, TrendingUp, IndianRupee, ShoppingBag, Percent,
   Calendar, Award, Grid, Layers
@@ -60,6 +62,7 @@ const SectionCard = ({ title, subtitle, icon: Icon, children, delay = 0 }) => (
 );
 
 const AnalyticsPage = () => {
+  const outletContext = useOutletContext() || {};
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState('all'); // 'today' | '7d' | '30d' | 'all' | 'custom'
@@ -103,6 +106,14 @@ const AnalyticsPage = () => {
 
   useEffect(() => {
     fetchAnalytics();
+  }, [fetchAnalytics]);
+
+  useEffect(() => {
+    const handleCostUpdate = () => {
+      fetchAnalytics();
+    };
+    window.addEventListener('costStatusUpdated', handleCostUpdate);
+    return () => window.removeEventListener('costStatusUpdated', handleCostUpdate);
   }, [fetchAnalytics]);
 
   const exportCSV = (filename, rows) => {
@@ -150,6 +161,32 @@ const AnalyticsPage = () => {
     return (
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center text-red-400">
         <p className="text-sm">Failed to load analytics</p>
+      </div>
+    );
+  }
+
+  const costPriceStatus = data.costPriceStatus || { reportsUnlocked: true, pendingCount: 0 };
+  const reportsLocked = costPriceStatus.reportsUnlocked === false || Number(costPriceStatus.pendingCount || 0) > 0;
+
+  if (reportsLocked) {
+    return (
+      <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200 space-y-6">
+        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
+          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+            Analytics
+          </h1>
+          <p className="text-gray-500 text-xs sm:text-sm mt-1 uppercase tracking-widest">
+            Reports &amp; Performance Hub
+          </p>
+        </motion.div>
+
+        <PendingCostLockCard
+          costPriceStatus={costPriceStatus}
+          onUnlocked={() => {
+            outletContext.refreshRestaurantSettings?.();
+            fetchAnalytics();
+          }}
+        />
       </div>
     );
   }

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
-import { IndianRupee, ShoppingBag, TrendingUp, Sparkles } from 'lucide-react';
+import { IndianRupee, ShoppingBag, TrendingUp, Sparkles, Lock, AlertTriangle } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import SafeChartContainer from '../../components/common/SafeChartContainer';
 
-const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor }) => (
+const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor, locked = false }) => (
   <motion.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
@@ -18,12 +19,19 @@ const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor }) => (
       <div className="flex items-center justify-between mb-4">
         <span className="text-xs text-gray-500 uppercase tracking-widest font-bold">{label}</span>
         <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
-          <Icon size={18} className="text-amber-500" strokeWidth={1.5} />
+          {locked ? <Lock size={16} className="text-amber-400" strokeWidth={1.75} /> : <Icon size={18} className="text-amber-500" strokeWidth={1.5} />}
         </div>
       </div>
-      <p className="text-3xl font-black text-gray-100 tracking-tight">
-        {prefix}{typeof value === 'number' ? value.toLocaleString('en-IN') : value}
-      </p>
+      {locked ? (
+        <div className="flex items-center gap-2 text-amber-300/90">
+          <span className="text-lg font-black tracking-tight">Locked</span>
+          <span className="text-[11px] text-gray-500 font-medium">Add pending cost prices</span>
+        </div>
+      ) : (
+        <p className="text-3xl font-black text-gray-100 tracking-tight">
+          {prefix}{typeof value === 'number' ? value.toLocaleString('en-IN') : value}
+        </p>
+      )}
     </div>
   </motion.div>
 );
@@ -41,9 +49,19 @@ const CustomTooltip = ({ active, payload, label }) => {
 };
 
 const DashboardPage = () => {
+  const outletContext = useOutletContext() || {};
   const [stats, setStats] = useState({ totalOrders: 0, revenue: 0, avgOrderValue: 0 });
+  const [costStatus, setCostStatus] = useState(
+    outletContext.costPriceStatus || { reportsUnlocked: true, pendingCount: 0 }
+  );
   const [peakHours, setPeakHours] = useState(() => new Array(24).fill(0));
   const [peakMeta, setPeakMeta] = useState({ hasData: false, sampleOrders: 0 });
+
+  useEffect(() => {
+    if (outletContext.costPriceStatus) {
+      setCostStatus(outletContext.costPriceStatus);
+    }
+  }, [outletContext.costPriceStatus]);
 
   useEffect(() => {
     let isMounted = true;
@@ -51,8 +69,12 @@ const DashboardPage = () => {
     const fetchStats = async () => {
       try {
         const statsRes = await api.get('/analytics/comprehensive');
-        const todayData = statsRes.data?.data?.todaySummary || { totalOrders: 0, revenue: 0 };
+        const payload = statsRes.data?.data || {};
+        const todayData = payload.todaySummary || { totalOrders: 0, revenue: 0 };
         if (isMounted) {
+          if (payload.costPriceStatus) {
+            setCostStatus(payload.costPriceStatus);
+          }
           const totalOrders = todayData.totalOrders || 0;
           const revenue = todayData.revenue || 0;
           setStats({
@@ -89,10 +111,16 @@ const DashboardPage = () => {
     fetchStats();
     fetchPeakHours();
 
+    const handleCostUpdate = () => fetchStats();
+    window.addEventListener('costStatusUpdated', handleCostUpdate);
+
     return () => {
       isMounted = false;
+      window.removeEventListener('costStatusUpdated', handleCostUpdate);
     };
   }, []);
+
+  const revenueLocked = costStatus?.reportsUnlocked === false || Number(costStatus?.pendingCount || 0) > 0;
 
   const safePeakHours = Array.isArray(peakHours) && peakHours.length > 0 ? peakHours : new Array(24).fill(0);
 
@@ -110,11 +138,40 @@ const DashboardPage = () => {
         <p className="text-gray-500 text-sm mt-1 font-medium uppercase tracking-widest">Today's overview</p>
       </motion.div>
 
+      {/* Pending Cost Price Notice */}
+      {revenueLocked && (
+        <div className="mb-6 bg-amber-500/10 border border-amber-500/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={18} className="text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm text-amber-100">
+              <strong className="font-bold">Revenue &amp; Profit Reports Locked:</strong>{' '}
+              First add the cost price of{' '}
+              <strong>{costStatus?.pendingCount || 0} pending item(s)</strong>{' '}
+              to unlock revenue, avg order value, and profit analytics.
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/admin/analytics"
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider"
+            >
+              Add Pending Costs
+            </Link>
+            <Link
+              to="/admin/menu?filter=missing_cost"
+              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold text-xs"
+            >
+              Open Menu
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Stat Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
-        <StatCard label="Total Revenue"       value={stats?.revenue ?? 0}       prefix="₹" icon={IndianRupee} delay={0}    glowColor="rgba(251,191,36,0.04)" />
+        <StatCard label="Total Revenue"       value={stats?.revenue ?? 0}       prefix="₹" icon={IndianRupee} delay={0}    glowColor="rgba(251,191,36,0.04)" locked={revenueLocked} />
         <StatCard label="Total Orders"        value={stats?.totalOrders ?? 0}   prefix=""  icon={ShoppingBag}  delay={0.1}  glowColor="rgba(139,92,246,0.04)" />
-        <StatCard label="Avg. Order Value"    value={stats?.avgOrderValue ?? 0} prefix="₹" icon={TrendingUp}   delay={0.2}  glowColor="rgba(34,197,94,0.04)" />
+        <StatCard label="Avg. Order Value"    value={stats?.avgOrderValue ?? 0} prefix="₹" icon={TrendingUp}   delay={0.2}  glowColor="rgba(34,197,94,0.04)"  locked={revenueLocked} />
       </div>
 
       {/* Peak Hours Chart */}

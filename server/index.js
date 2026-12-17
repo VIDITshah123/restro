@@ -121,6 +121,8 @@ app.delete('/api/super-admin/store-accounts/:id', authenticate, authorize('super
 
 // Menu
 app.get('/api/menu', variantController.getMenuWithVariants);
+app.get('/api/menu/pending-costs', authenticate, authorize(['admin', 'manager']), menuController.getPendingCostItems);
+app.patch('/api/menu/cost-prices', authenticate, authorize('admin'), menuController.bulkUpdateCostPrices);
 app.get('/api/menu/categories', menuController.getCategories);
 app.get('/api/menu/stations', menuController.getCategoryStations);
 app.post('/api/menu/stations', authenticate, authorize('admin'), menuController.updateCategoryStations);

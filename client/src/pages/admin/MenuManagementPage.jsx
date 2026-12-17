@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import api from '../../api';
-import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf } from 'lucide-react';
+import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 const MenuManagementPage = () => {
   const outletContext = useOutletContext() || {};
+  const [searchParams, setSearchParams] = useSearchParams();
   const maxMenuLimit = outletContext.license?.limits?.maxMenuItems ?? null;
   const usedMenuCount = outletContext.usage?.menuItems ?? null;
   const [pureVeg, setPureVeg] = useState(Boolean(outletContext.pureVeg));
@@ -25,6 +26,9 @@ const MenuManagementPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
   const [filterType, setFilterType] = useState('All');
+  const [filterCostStatus, setFilterCostStatus] = useState(() =>
+    searchParams.get('filter') === 'missing_cost' ? 'missing' : 'all'
+  );
   
   const [formData, setFormData] = useState({
     name: '',
@@ -306,6 +310,8 @@ const MenuManagementPage = () => {
     }
   };
 
+  const pendingCostCount = menu.filter(item => (!pureVeg || item.is_veg !== 0) && (!item.cost_price || Number(item.cost_price) <= 0)).length;
+
   const filteredMenu = menu.filter(item => {
     if (pureVeg && item.is_veg === 0) return false;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
@@ -313,7 +319,11 @@ const MenuManagementPage = () => {
     const matchesType = pureVeg || filterType === 'All'
                         ? true 
                         : filterType === 'Veg' ? item.is_veg === 1 : item.is_veg === 0;
-    return matchesSearch && matchesCategory && matchesType;
+    const hasValidCost = Number(item.cost_price) > 0;
+    const matchesCost = filterCostStatus === 'all'
+      ? true
+      : filterCostStatus === 'missing' ? !hasValidCost : hasValidCost;
+    return matchesSearch && matchesCategory && matchesType && matchesCost;
   });
 
   const sortedMenu = [...filteredMenu].sort((a, b) => {
@@ -389,8 +399,8 @@ const MenuManagementPage = () => {
         }
 
         const expectedKeys = pureVeg
-          ? ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'Tags', 'Variants']
-          : ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'];
+          ? ['Name', 'Description', 'Price', 'Category', 'Tags', 'Variants']
+          : ['Name', 'Description', 'Price', 'Category', 'IsVeg', 'Tags', 'Variants'];
         const actualKeys = Object.keys(data[0]);
         
         const hasAllKeys = expectedKeys.every(k => actualKeys.includes(k));
@@ -529,16 +539,59 @@ const MenuManagementPage = () => {
             <option value="Non-Veg">Non-Veg Only</option>
           </select>
         )}
+        <select
+          value={filterCostStatus}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFilterCostStatus(val);
+            if (val === 'missing') setSearchParams({ filter: 'missing_cost' }, { replace: true });
+            else setSearchParams({}, { replace: true });
+          }}
+          className={selectCls}
+        >
+          <option value="all">All Cost Status</option>
+          <option value="missing">Missing Cost Price ({pendingCostCount})</option>
+          <option value="set">Cost Price Set</option>
+        </select>
       </div>
+
+      {pendingCostCount > 0 && (
+        <div className="mb-6 bg-amber-500/10 border border-amber-500/25 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-amber-200">
+            <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+            <span>
+              <strong>{pendingCostCount} item{pendingCostCount === 1 ? '' : 's'}</strong> {pendingCostCount === 1 ? 'has' : 'have'} no cost price yet. Cost price is optional for ordering, but <strong>Revenue &amp; Profit Reports</strong> stay locked until cost prices are added for pending items.
+            </span>
+          </div>
+          {filterCostStatus !== 'missing' ? (
+            <button
+              type="button"
+              onClick={() => setFilterCostStatus('missing')}
+              className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-black text-xs uppercase tracking-wider cursor-pointer shrink-0"
+            >
+              Show {pendingCostCount} Pending
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setFilterCostStatus('all')}
+              className="px-3 py-1.5 rounded-xl bg-white/10 text-gray-200 font-bold text-xs cursor-pointer shrink-0"
+            >
+              Show All Items
+            </button>
+          )}
+        </div>
+      )}
       
       <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
-        <table className="w-full text-left min-w-[680px]">
+        <table className="w-full text-left min-w-[740px]">
           <thead>
             <tr className="border-b border-white/5">
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Item Name</th>
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Category</th>
-              <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Price</th>
+              <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Sell Price</th>
+              <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Cost Price</th>
               {!pureVeg && <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Type</th>}
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold">Available</th>
               <th className="px-5 py-4 text-xs text-gray-500 uppercase tracking-widest font-bold text-right">Actions</th>
@@ -550,6 +603,19 @@ const MenuManagementPage = () => {
                 <td className="px-5 py-4 font-bold text-gray-200">{item.name}</td>
                 <td className="px-5 py-4 text-sm text-gray-500">{item.category}</td>
                 <td className="px-5 py-4 font-black text-amber-500">₹{item.price}</td>
+                <td className="px-5 py-4">
+                  {Number(item.cost_price) > 0 ? (
+                    <span className="font-mono text-sm font-bold text-emerald-400">₹{item.cost_price}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenModal(item)}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer transition-colors"
+                    >
+                      Pending Cost +
+                    </button>
+                  )}
+                </td>
                 {!pureVeg && (
                   <td className="px-5 py-4">
                     <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
@@ -652,7 +718,10 @@ const MenuManagementPage = () => {
               )}
               <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
                 <div><label className={labelCls}>Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
-                <div><label className={labelCls}>Cost Price (₹)</label><input type="number" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional" readOnly={showComboBuilder} /></div>
+                <div>
+                  <label className={labelCls}>Cost Price (₹) <span className="text-[10px] text-gray-600 normal-case font-normal">(Optional)</span></label>
+                  <input type="number" min="0" step="0.01" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional (needed for Profit Reports)" readOnly={showComboBuilder} />
+                </div>
                 {!showComboBuilder && (
                   <div>
                     <label className={labelCls}>Category</label>
