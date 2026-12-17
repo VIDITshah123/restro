@@ -8,7 +8,7 @@ cd "$APP_DIR"
 
 echo "=== Pulling latest code from origin/main ==="
 git fetch origin main
-git checkout -B main origin/main
+git reset --hard origin/main
 
 echo "=== Updating Node backend dependencies ==="
 cd "$APP_DIR/server"
