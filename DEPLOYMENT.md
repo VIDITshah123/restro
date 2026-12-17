@@ -77,7 +77,7 @@ Update each EC2 `.env` (`CORS_ORIGINS` and `FRONTEND_URL`) to match its exact Ne
 ## Updating Both Stores Later (Automated GitHub Actions CI/CD)
 
 `.github/workflows/deploy.yml` runs automatically on every push to `main` (and manually via **Actions → Run workflow**):
-- **`deploy-ec2` job:** SSHes into EC2 and runs `deploy/ec2/update-ec2.sh` (`git pull`, `npm ci --omit=dev`, `pip install -r requirements.txt`, `pm2 startOrReload deploy/ec2/ecosystem.config.cjs`, and verifies `/api/health` + `/health` on all 4 services without touching `.env.*` or `.db` files).
+- **`deploy-ec2` job:** SSHes into EC2 and runs `deploy/ec2/update-ec2.sh` (`git pull`, `npm ci --omit=dev`, `pip install -r requirements.txt`, `pm2 startOrReload deploy/ec2/ecosystem.config.cjs`, and verifies `/api/health` + `/api/ai/health` on all 4 services without touching `.env.*` or `.db` files).
 - **`deploy-netlify` job:** Matrix build that compiles `client/` separately for each restaurant's `VITE_API_URL` and deploys both Netlify production sites.
 
 ### Required GitHub Repository Secrets

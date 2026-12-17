@@ -35,8 +35,8 @@ curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/health
 echo ""
 curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:3002/api/health
 echo ""
-curl -fsS http://127.0.0.1:5001/health
+curl -fsS http://127.0.0.1:5001/api/ai/health
 echo ""
-curl -fsS http://127.0.0.1:5002/health
+curl -fsS http://127.0.0.1:5002/api/ai/health
 echo ""
 echo "=== EC2 update complete ==="
