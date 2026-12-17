@@ -2,8 +2,17 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcrypt');
+const {
+  instrumentDatabase,
+  initTursoSync,
+  flushTursoSync,
+  getTursoStatus
+} = require('./tursoSync');
 
-const dbPath = path.join(__dirname, '..', 'data', 'restaurant.db');
+const rawDbPath = (process.env.DB_PATH || '').trim();
+const dbPath = rawDbPath
+  ? (path.isAbsolute(rawDbPath) ? rawDbPath : path.resolve(__dirname, '..', rawDbPath))
+  : path.join(__dirname, '..', 'data', 'restaurant.db');
 
 // Ensure data directory exists
 const dataDir = path.dirname(dbPath);
@@ -11,7 +20,11 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const db = new Database(dbPath, { verbose: console.log });
+const verboseLogger = process.env.NODE_ENV === 'production' && process.env.SQL_VERBOSE !== 'true'
+  ? undefined
+  : console.log;
+
+const db = new Database(dbPath, verboseLogger ? { verbose: verboseLogger } : {});
 
 // Enable WAL mode for concurrent access and foreign keys
 db.pragma('journal_mode = WAL');
@@ -104,5 +117,17 @@ const ensureDefaultSuperAdmin = () => {
 };
 
 ensureDefaultSuperAdmin();
+instrumentDatabase(db);
+
+let initPromise = null;
+db.init = () => {
+  if (!initPromise) {
+    initPromise = initTursoSync(db);
+  }
+  return initPromise;
+};
+db.flushTursoSync = flushTursoSync;
+db.getTursoStatus = getTursoStatus;
+db.dbPath = dbPath;
 
 module.exports = db;

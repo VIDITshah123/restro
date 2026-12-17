@@ -1,4 +1,8 @@
-require('dotenv').config();
+const path = require('path');
+const envFile = (process.env.ENV_FILE || '').trim();
+require('dotenv').config(
+  envFile ? { path: path.isAbsolute(envFile) ? envFile : path.resolve(__dirname, envFile) } : undefined
+);
 const express = require('express');
 const cors = require('cors');
 const http = require('http');
@@ -100,6 +104,18 @@ io.of('/waiter').on('connection', (socket) => {
 });
 
 // --- REST API Routes --- //
+
+// Health Check (used by EC2 Nginx / PM2 / UptimeRobot)
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    restaurant: process.env.RESTAURANT_NAME || 'Yummy Bites',
+    uptime: Math.floor(process.uptime()),
+    database: 'connected',
+    turso: typeof db.getTursoStatus === 'function' ? db.getTursoStatus() : { enabled: false },
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Auth
 app.post('/api/auth/login', authController.login);
@@ -301,6 +317,32 @@ app.use('/api/ai', async (req, res) => {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+
+const startServer = async () => {
+  try {
+    if (typeof db.init === 'function') {
+      const syncInfo = await db.init();
+      console.log(`Database ready (mode: ${syncInfo.mode}, file: ${db.dbPath})`);
+    }
+  } catch (err) {
+    console.error('Database initialization warning:', err);
+  }
+
+  server.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+};
+
+const gracefulShutdown = async (signal) => {
+  console.log(`${signal} received, flushing pending DB sync...`);
+  if (typeof db.flushTursoSync === 'function') {
+    await db.flushTursoSync(5000);
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 6000).unref();
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+startServer();

@@ -18,10 +18,18 @@ server/data/
 
 # Environment Variables
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+ai-service/.env
+ai-service/.env.*
+!ai-service/.env.example
+client/.env
+client/.env.*
+!client/.env.example
+.netlify/
 
 # Build Outputs
 client/dist/

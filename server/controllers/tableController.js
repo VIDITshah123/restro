@@ -2,6 +2,24 @@ const db = require('../db');
 const qrcode = require('qrcode');
 const { checkQuota } = require('../utils/restaurantConfig');
 
+const getMenuBaseUrl = (req) => {
+  const configured = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+
+  const origin = (req.get('origin') || '').trim().replace(/\/+$/, '');
+  if (origin) return origin;
+
+  const firstCors = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .find(Boolean);
+  if (firstCors) return firstCors;
+
+  const host = req.get('host') || 'localhost:5173';
+  const protocol = req.protocol || 'http';
+  return `${protocol}://${host}`;
+};
+
 const slugify = (text) => {
   return text
     .toString()
@@ -198,10 +216,8 @@ const createTable = async (req, res) => {
       tableId = info.lastInsertRowid;
     }
 
-    // Generate QR code pointing to custom slug URL
-    const host = req.get('host') || 'localhost:5173';
-    const protocol = req.protocol || 'http';
-    const menuUrl = `${protocol}://${host}/menu/${slug}`;
+    // Generate QR code pointing to frontend custom slug URL
+    const menuUrl = `${getMenuBaseUrl(req)}/menu/${slug}`;
     const qr_code_url = await qrcode.toDataURL(menuUrl);
 
     db.prepare('UPDATE tables SET qr_code_url = ? WHERE id = ?').run(qr_code_url, tableId);
@@ -285,9 +301,7 @@ const updateTable = async (req, res) => {
       slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
     }
 
-    const host = req.get('host') || 'localhost:5173';
-    const protocol = req.protocol || 'http';
-    const menuUrl = `${protocol}://${host}/menu/${slug}`;
+    const menuUrl = `${getMenuBaseUrl(req)}/menu/${slug}`;
     const qr_code_url = await qrcode.toDataURL(menuUrl);
 
     db.prepare(`
