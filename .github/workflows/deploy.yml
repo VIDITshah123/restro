@@ -1,21 +1,32 @@
-name: Deploy to AWS EC2
+name: Deploy Yummy Bites & Demo Cafe (EC2 + Netlify)
 
 on:
-  workflow_dispatch: # Manual trigger only while developing locally
-  # push:
-  #   branches:
-  #     - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy to EC2
+  deploy-ec2:
+    name: Deploy Backend & AI to EC2
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Validate EC2 secrets
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_SSH_KEY" ]; then
+            echo "::error::Missing EC2_HOST or EC2_SSH_KEY in GitHub Actions Secrets."
+            exit 1
+          fi
 
-      - name: SSH and Execute Deploy Script
+      - name: Update EC2 apps & verify health
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -23,14 +34,68 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           port: 22
           script: |
-            # Clone repository if it does not exist, then navigate to it
-            if [ ! -d "/home/ubuntu/restro" ]; then
-              git clone https://github.com/VIDITshah123/restro.git /home/ubuntu/restro
-            fi
+            set -e
             cd /home/ubuntu/restro
+            git fetch origin main
+            git checkout -B main origin/main
+            chmod +x deploy/ec2/update-ec2.sh
+            ./deploy/ec2/update-ec2.sh
 
-            # Make deploy.sh executable and run it
-            # NOTE: restaurant.db is in .gitignore — git reset --hard inside deploy.sh
-            # will NEVER delete or overwrite the live database file.
-            chmod +x deploy.sh
-            ./deploy.sh
+  deploy-netlify:
+    name: Deploy Frontend (${{ matrix.store_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - store_name: Yummy Bites Cafe
+            site_id: a1c6aaf0-f97c-4ded-bf73-0b9453c14a0a
+            api_url: https://api-yummy.35.154.216.187.sslip.io
+          - store_name: Demo Cafe
+            site_id: 0dba6feb-ebf8-4cff-ba99-1b3c188d6ed7
+            api_url: https://api-demo.35.154.216.187.sslip.io
+
+    steps:
+      - name: Validate Netlify secret
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: |
+          if [ -z "$NETLIFY_AUTH_TOKEN" ]; then
+            echo "::error::Missing NETLIFY_AUTH_TOKEN in GitHub Actions Secrets."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'client/package-lock.json'
+
+      - name: Install frontend dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Build frontend for ${{ matrix.store_name }}
+        working-directory: client
+        env:
+          VITE_API_URL: ${{ matrix.api_url }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || '' }}
+        run: npm run build
+
+      - name: Deploy build to Netlify (${{ matrix.store_name }})
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: |
+          rm -rf /tmp/netlify-dist
+          cp -r client/dist /tmp/netlify-dist
+          npx --yes netlify-cli@latest deploy \
+            --prod \
+            --no-build \
+            --dir=/tmp/netlify-dist \
+            --site="${{ matrix.site_id }}" \
+            --message="CI deploy (${{ github.sha }})"

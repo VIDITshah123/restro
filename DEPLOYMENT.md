@@ -74,14 +74,19 @@ Update each EC2 `.env` (`CORS_ORIGINS` and `FRONTEND_URL`) to match its exact Ne
 
 ---
 
-## Updating Both Stores Later
+## Updating Both Stores Later (Automated GitHub Actions CI/CD)
 
-Push updates to `main`, then:
-- **Netlify** auto-builds and redeploys both frontend sites cleanly.
-- **Amazon EC2**:
-  ```bash
-  cd ~/restro && git pull origin main
-  cd server && npm ci --omit=dev
-  cd ../ai-service && ./venv/bin/pip install -r requirements.txt
-  pm2 restart all
-  ```
+`.github/workflows/deploy.yml` runs automatically on every push to `main` (and manually via **Actions → Run workflow**):
+- **`deploy-ec2` job:** SSHes into EC2 and runs `deploy/ec2/update-ec2.sh` (`git pull`, `npm ci --omit=dev`, `pip install -r requirements.txt`, `pm2 startOrReload deploy/ec2/ecosystem.config.cjs`, and verifies `/api/health` + `/health` on all 4 services without touching `.env.*` or `.db` files).
+- **`deploy-netlify` job:** Matrix build that compiles `client/` separately for each restaurant's `VITE_API_URL` and deploys both Netlify production sites.
+
+### Required GitHub Repository Secrets
+Add these 3 secrets in **GitHub → Repo → Settings → Secrets and variables → Actions → New repository secret**:
+- `EC2_HOST` → `35.154.216.187`
+- `EC2_SSH_KEY` → full contents of your `.pem` private key (`-----BEGIN RSA PRIVATE KEY----- ...`)
+- `NETLIFY_AUTH_TOKEN` → Personal Access Token from the Netlify account owning `yummy-bites-cafe` & `demo-cafe-6bxp` (**User settings → Applications → Personal access tokens**)
+
+### Manual EC2 Update (Optional Fallback)
+```bash
+cd ~/restro && ./deploy/ec2/update-ec2.sh
+```
