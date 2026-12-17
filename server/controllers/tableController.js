@@ -1,24 +1,7 @@
 const db = require('../db');
 const qrcode = require('qrcode');
 const { checkQuota } = require('../utils/restaurantConfig');
-
-const getMenuBaseUrl = (req) => {
-  const configured = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-
-  const origin = (req.get('origin') || '').trim().replace(/\/+$/, '');
-  if (origin) return origin;
-
-  const firstCors = (process.env.CORS_ORIGINS || '')
-    .split(',')
-    .map(s => s.trim().replace(/\/+$/, ''))
-    .find(Boolean);
-  if (firstCors) return firstCors;
-
-  const host = req.get('host') || 'localhost:5173';
-  const protocol = req.protocol || 'http';
-  return `${protocol}://${host}`;
-};
+const { getMenuBaseUrl, ensureTableQrCodesForBaseUrl } = require('../utils/tableQr');
 
 const slugify = (text) => {
   return text
@@ -107,7 +90,12 @@ const deleteTableGroup = (req, res) => {
 
 // ── Tables CRUD ───────────────────────────────────────────────────────────────
 
-const getTables = (req, res) => {
+const getTables = async (req, res) => {
+  try {
+    await ensureTableQrCodesForBaseUrl(db, getMenuBaseUrl(req));
+  } catch (err) {
+    console.warn('[QR Sync] Table QR refresh skipped:', err.message);
+  }
   const includeSystem = req.query.includeSystem === 'true';
   const query = includeSystem
     ? `SELECT t.*, tg.name as group_name FROM tables t LEFT JOIN table_groups tg ON t.group_id = tg.id WHERE COALESCE(t.is_deleted, 0) = 0 ORDER BY t.id ASC`
@@ -116,7 +104,12 @@ const getTables = (req, res) => {
   res.json({ success: true, data: tables });
 };
 
-const getTableById = (req, res) => {
+const getTableById = async (req, res) => {
+  try {
+    await ensureTableQrCodesForBaseUrl(db, getMenuBaseUrl(req));
+  } catch (err) {
+    console.warn('[QR Sync] Table QR refresh skipped:', err.message);
+  }
   const { tableId } = req.params;
   const isNumeric = /^\d+$/.test(tableId);
   const table = db.prepare(

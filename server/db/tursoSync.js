@@ -1,5 +1,6 @@
 const { createClient } = require('@libsql/client/http');
 const bcrypt = require('bcrypt');
+const { getConfiguredFrontendUrl, ensureTableQrCodesForBaseUrl } = require('../utils/tableQr');
 
 const txStack = [];
 let isHydrating = false;
@@ -525,11 +526,19 @@ const initTursoSync = async (db) => {
       }
       await pushLocalSnapshotToTurso(db);
     }
+    const configuredFrontend = getConfiguredFrontendUrl();
+    if (configuredFrontend) {
+      await ensureTableQrCodesForBaseUrl(db, configuredFrontend);
+    }
     syncStatus.lastError = null;
   } catch (err) {
     syncStatus.lastError = err.message;
     console.error('[TursoSync] Startup sync warning (falling back to local DB):', err.message);
     await ensureInitialSeed(db);
+    const configuredFrontend = getConfiguredFrontendUrl();
+    if (configuredFrontend) {
+      try { await ensureTableQrCodesForBaseUrl(db, configuredFrontend); } catch {}
+    }
   }
 
   return { ...syncStatus };
