@@ -326,6 +326,36 @@ const makeIdempotentCreateSql = (sql) => {
     .replace(/^CREATE\s+(UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, 'CREATE $1INDEX IF NOT EXISTS ');
 };
 
+const sortTablesByForeignKeys = (db, tableNames) => {
+  const tableSet = new Set(tableNames);
+  const deps = new Map();
+  for (const t of tableNames) {
+    const fks = db.prepare(`PRAGMA foreign_key_list("${t}")`).all();
+    const parents = new Set(
+      fks.map((fk) => fk.table).filter((p) => p && p !== t && tableSet.has(p))
+    );
+    deps.set(t, parents);
+  }
+
+  const ordered = [];
+  const visited = new Set();
+  const visiting = new Set();
+
+  const visit = (t) => {
+    if (visited.has(t) || visiting.has(t)) return;
+    visiting.add(t);
+    for (const parent of deps.get(t) || []) {
+      visit(parent);
+    }
+    visiting.delete(t);
+    visited.add(t);
+    ordered.push(t);
+  };
+
+  for (const t of tableNames) visit(t);
+  return ordered;
+};
+
 const pushLocalSnapshotToTurso = async (db) => {
   console.log('[TursoSync] Pushing initial local schema & data snapshot to Turso...');
   const schemaRows = db.prepare(`
@@ -340,34 +370,35 @@ const pushLocalSnapshotToTurso = async (db) => {
     await tursoClient.batch(ddlStmts.slice(i, i + 25), 'write');
   }
 
-  const tables = schemaRows.filter((r) => r.type === 'table').map((r) => r.name);
-  await tursoClient.execute('PRAGMA foreign_keys = OFF');
-  try {
-    for (const table of tables) {
-      const rows = db.prepare(`SELECT * FROM "${table}"`).all();
-      await tursoClient.execute(`DELETE FROM "${table}"`);
-      if (rows.length === 0) continue;
-      const cols = Object.keys(rows[0]);
-      const colList = cols.map((c) => `"${c}"`).join(', ');
-      const placeholders = cols.map(() => '?').join(', ');
-      const insertSql = `INSERT INTO "${table}" (${colList}) VALUES (${placeholders})`;
+  const rawTables = schemaRows.filter((r) => r.type === 'table').map((r) => r.name);
+  const parentFirst = sortTablesByForeignKeys(db, rawTables);
+  const childFirst = [...parentFirst].reverse();
 
-      for (let i = 0; i < rows.length; i += 80) {
-        const chunk = rows.slice(i, i + 80).map((row) => ({
-          sql: insertSql,
-          args: cols.map((c) => normalizeVal(row[c]))
-        }));
-        await tursoClient.batch(chunk, 'write');
-      }
+  for (const table of childFirst) {
+    await tursoClient.execute(`DELETE FROM "${table}"`);
+  }
+
+  for (const table of parentFirst) {
+    const rows = db.prepare(`SELECT * FROM "${table}"`).all();
+    if (rows.length === 0) continue;
+    const cols = Object.keys(rows[0]);
+    const colList = cols.map((c) => `"${c}"`).join(', ');
+    const placeholders = cols.map(() => '?').join(', ');
+    const insertSql = `INSERT INTO "${table}" (${colList}) VALUES (${placeholders})`;
+
+    for (let i = 0; i < rows.length; i += 80) {
+      const chunk = rows.slice(i, i + 80).map((row) => ({
+        sql: insertSql,
+        args: cols.map((c) => normalizeVal(row[c]))
+      }));
+      await tursoClient.batch(chunk, 'write');
     }
-  } finally {
-    await tursoClient.execute('PRAGMA foreign_keys = ON');
   }
 
   syncStatus.direction = 'pushed_to_turso';
   syncStatus.hydrated = true;
   syncStatus.lastSyncAt = new Date().toISOString();
-  console.log(`[TursoSync] Initial snapshot pushed (${tables.length} tables).`);
+  console.log(`[TursoSync] Initial snapshot pushed (${parentFirst.length} tables).`);
 };
 
 const ensureTursoColumnsMatchLocal = async (db) => {
@@ -486,7 +517,12 @@ const initTursoSync = async (db) => {
       await hydrateLocalFromTurso(db);
       await ensureInitialSeed(db);
     } else {
-      await ensureInitialSeed(db);
+      isHydrating = true;
+      try {
+        await ensureInitialSeed(db);
+      } finally {
+        isHydrating = false;
+      }
       await pushLocalSnapshotToTurso(db);
     }
     syncStatus.lastError = null;
