@@ -1,4 +1,5 @@
 const db = require('../db');
+const { resolveMergedGroup } = require('./tableController');
 
 // Create a report
 const createReport = (req, res) => {
@@ -12,15 +13,33 @@ const createReport = (req, res) => {
     return res.status(400).json({ error: 'Invalid or missing report type' });
   }
 
-  if (!description || description.trim().length < 10) {
+  const { primaryId, primaryTable } = resolveMergedGroup(tableId);
+  if (!primaryId || !primaryTable) {
+    return res.status(400).json({ error: 'Valid Table ID is required' });
+  }
+
+  const cleanItems = Array.isArray(items) ? items : [];
+  const hasPredefinedFoodIssue =
+    type === 'food' &&
+    cleanItems.some((item) => item && String(item.issue || '').trim() && String(item.issue).trim() !== 'Other');
+
+  let cleanDescription = String(description || '').trim();
+  if (!cleanDescription && hasPredefinedFoodIssue) {
+    cleanDescription = cleanItems
+      .filter((item) => item && item.name)
+      .map((item) => `${item.issue || 'Food issue'} — ${item.name}`)
+      .join('; ');
+  }
+
+  if (!hasPredefinedFoodIssue && cleanDescription.length < 10) {
     return res.status(400).json({ error: 'Description must be at least 10 characters long' });
   }
 
   try {
-    const parsedTableId = parseInt(tableId);
+    const parsedTableId = primaryId;
 
     // Prevent duplicate food reports for the same items within 15 minutes
-    if (type === 'food' && Array.isArray(items) && items.length > 0) {
+    if (type === 'food' && cleanItems.length > 0) {
       const activeReports = db.prepare(`
         SELECT items FROM customer_reports 
         WHERE table_id = ? AND type = 'food' AND status = 'unread'
@@ -33,7 +52,7 @@ const createReport = (req, res) => {
           existingItems = JSON.parse(report.items);
         } catch (e) {}
 
-        const overlap = items.some(item => 
+        const overlap = cleanItems.some(item => 
           existingItems.some(ex => ex.name === item.name)
         );
 
@@ -50,7 +69,7 @@ const createReport = (req, res) => {
         WHERE table_id = ? AND type = 'other' AND status = 'unread'
         AND description = ?
         AND datetime(created_at) >= datetime('now', '-15 minutes')
-      `).get(parsedTableId, description.trim());
+      `).get(parsedTableId, cleanDescription);
 
       if (activeOther) {
         return res.status(400).json({ error: 'This issue has already been reported recently.' });
@@ -65,8 +84,8 @@ const createReport = (req, res) => {
     const info = insertStmt.run(
       parsedTableId, 
       type, 
-      JSON.stringify(items || []), 
-      description.trim()
+      JSON.stringify(cleanItems), 
+      cleanDescription
     );
 
     const reportId = info.lastInsertRowid;
@@ -138,6 +157,12 @@ const getReportsHistory = (req, res) => {
 const getActiveReportsByTable = (req, res) => {
   const { tableId } = req.params;
   try {
+    const { primaryId, groupIds } = resolveMergedGroup(tableId);
+    const targetIds = groupIds.length > 0 ? groupIds : (primaryId ? [primaryId] : []);
+    if (targetIds.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+    const ph = targetIds.map(() => '?').join(',');
     const reports = db.prepare(`
       SELECT r.*, 
         CASE 
@@ -146,9 +171,9 @@ const getActiveReportsByTable = (req, res) => {
         END as table_number 
       FROM customer_reports r
       LEFT JOIN tables t ON r.table_id = t.id
-      WHERE r.table_id = ? AND r.status = 'unread'
+      WHERE r.table_id IN (${ph}) AND r.status = 'unread'
       ORDER BY r.created_at DESC
-    `).all(parseInt(tableId));
+    `).all(...targetIds);
     res.json({ success: true, data: reports });
   } catch (err) {
     console.error('Error fetching table reports:', err);

@@ -611,10 +611,20 @@ const requestBillByTable = (req, res) => {
 // ── Billing: Get all un-billed orders for a table (resolves to merged group) ──
 const getBillingForTable = (req, res) => {
   const { tableId } = req.params;
-  const parsedTableId = parseInt(tableId);
+  const rawTableId = String(tableId || '').trim();
+  const isNumeric = /^\d+$/.test(rawTableId);
+  const parsedTableId = isNumeric ? parseInt(rawTableId, 10) : null;
   const isSystemChannel = parsedTableId === 9991 || parsedTableId === 9992;
-  const { groupIds } = isSystemChannel ? { groupIds: [parsedTableId] } : resolveMergedGroup(parsedTableId);
-  const targetIds = groupIds.length > 0 ? groupIds : [parsedTableId];
+  const { primaryId, groupIds } = isSystemChannel
+    ? { primaryId: parsedTableId, groupIds: [parsedTableId] }
+    : resolveMergedGroup(rawTableId);
+  const targetIds = groupIds.length > 0 ? groupIds : (parsedTableId ? [parsedTableId] : []);
+  if (targetIds.length === 0) {
+    return res.json({
+      success: true,
+      data: { orders: [], subtotal: 0, taxAmount: 0, taxBreakdown: [], grandTotal: 0, billingConfig: getBillingConfig(db) }
+    });
+  }
   const ph = targetIds.map(() => '?').join(',');
 
   // Find the time of the last billing event for this table/group

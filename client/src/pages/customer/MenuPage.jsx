@@ -10,7 +10,8 @@ import { bindSocketBfcache } from '../../hooks/useSocket';
 const MenuPage = () => {
   const { tableId } = useParams();
   const navigate = useNavigate();
-  const { tableId: resolvedTableId, tableNumber, setTable } = useSessionStore();
+  const { tableNumber, setTable } = useSessionStore();
+  const [pageResolvedTableId, setPageResolvedTableId] = useState(null);
   const { items: cartItems, addItem, removeNonVegItems } = useCartStore();
 
   const [menu, setMenu] = useState([]);
@@ -73,7 +74,7 @@ const MenuPage = () => {
     setCustomQty(1);
   };
 
-  const activeTableIdForApi = resolvedTableId || tableId;
+  const activeTableIdForApi = pageResolvedTableId || tableId;
 
   const refreshLiveOrderSummary = async (targetId = activeTableIdForApi) => {
     if (!targetId) return;
@@ -170,13 +171,14 @@ const MenuPage = () => {
 
   useEffect(() => {
     const init = async () => {
+      setPageResolvedTableId(null);
       try {
         let fetchedTargetId = tableId;
         try {
           const allTablesRes = await api.get('/tables');
           const allTables = (allTablesRes.data?.data || []).filter(t => t.id !== 9991 && t.id !== 9992);
           const matched = tableId
-            ? allTables.find(t => String(t.id) === String(tableId) || t.slug === tableId)
+            ? allTables.find(t => String(t.id) === String(tableId) || String(t.slug || '').toLowerCase() === String(tableId).toLowerCase())
             : null;
 
           if (matched) {
@@ -187,20 +189,26 @@ const MenuPage = () => {
             const displayLabel = t.primary_table_number
               ? `${t.table_number} (Merged → ${t.primary_table_number})`
               : t.table_number;
+            setPageResolvedTableId(effectiveId);
             setTable(effectiveId, displayLabel);
           } else if (allTables.length > 0) {
             const firstT = allTables[0];
             const effectiveId = firstT.merged_with_id || firstT.id;
             const primaryT = firstT.merged_with_id ? allTables.find(x => x.id === firstT.merged_with_id) : null;
             fetchedTargetId = effectiveId;
+            setPageResolvedTableId(effectiveId);
             setTable(effectiveId, primaryT ? `${firstT.table_number} (Merged → ${primaryT.table_number})` : firstT.table_number);
           } else if (tableId) {
+            setPageResolvedTableId(tableId);
             setTable(tableId, `Table ${tableId}`);
           } else {
+            setPageResolvedTableId(1);
             setTable(1, 'Menu Preview');
           }
         } catch {
-          setTable(tableId || 1, tableId ? `Table ${tableId}` : 'Menu Preview');
+          const fallbackId = tableId || 1;
+          setPageResolvedTableId(fallbackId);
+          setTable(fallbackId, tableId ? `Table ${tableId}` : 'Menu Preview');
         }
 
         refreshLiveOrderSummary(fetchedTargetId);
@@ -298,10 +306,11 @@ const MenuPage = () => {
   const [reportDescription, setReportDescription] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
-  const fetchOrderedItems = async () => {
+  const fetchOrderedItems = async (targetTable = activeTableIdForApi) => {
+    if (!targetTable) return;
     try {
-      const res = await api.get(`/billing/${tableId}`);
-      const orders = (res.data.data && res.data.data.orders) || [];
+      const res = await api.get(`/billing/${targetTable}`);
+      const orders = ((res.data.data && res.data.data.orders) || []).filter(o => o.status !== 'cancelled');
       const itemsMap = {};
       orders.forEach(o => {
         const items = o.items || [];
@@ -318,35 +327,55 @@ const MenuPage = () => {
   };
 
   useEffect(() => {
-    if (showReportModal && tableId) {
-      fetchOrderedItems();
+    if (showReportModal && activeTableIdForApi) {
+      fetchOrderedItems(activeTableIdForApi);
     }
-  }, [showReportModal, tableId]);
+  }, [showReportModal, activeTableIdForApi]);
 
   const handleReportSubmit = async () => {
     const isOtherType = reportStep === 'other';
-    const isDescriptionRequired = selectedChip === 'Other';
+    const trimmedDesc = reportDescription.trim();
+    const targetTable = activeTableIdForApi;
 
-    if (isOtherType && !selectedChip) {
-      alert("Please select a concern type.");
+    if (!targetTable) {
+      alert("Unable to detect your table. Please re-scan the table QR code.");
       return;
     }
 
-    if (isDescriptionRequired && reportDescription.trim().length < 10) {
-      alert("Please describe the problem with at least 10 characters.");
-      return;
+    if (isOtherType) {
+      if (!selectedChip) {
+        alert("Please select a concern type.");
+        return;
+      }
+      if (selectedChip === 'Other' && trimmedDesc.length < 10) {
+        alert("Please describe the problem with at least 10 characters.");
+        return;
+      }
+    } else {
+      if (selectedItems.length === 0) {
+        alert("Please select at least one food item.");
+        return;
+      }
+      if ((!selectedChip || selectedChip === 'Other') && trimmedDesc.length < 10) {
+        alert("Please select an issue reason or describe the problem (at least 10 characters).");
+        return;
+      }
     }
+
+    const descriptionPayload = isOtherType
+      ? (selectedChip === 'Other' ? trimmedDesc : (trimmedDesc ? `${selectedChip}: ${trimmedDesc}` : selectedChip))
+      : (selectedChip && selectedChip !== 'Other'
+          ? (trimmedDesc ? `${selectedChip}: ${trimmedDesc}` : `${selectedChip} — ${selectedItems.join(', ')}`)
+          : trimmedDesc);
 
     setIsSubmittingReport(true);
     try {
       const payload = {
-        tableId: parseInt(tableId),
+        tableId: targetTable,
         type: reportStep,
-        description: isOtherType 
-          ? (selectedChip === 'Other' ? reportDescription : selectedChip)
-          : reportDescription,
+        description: descriptionPayload,
         items: reportStep === 'food' 
-          ? selectedItems.map(name => ({ name, issue: selectedChip }))
+          ? selectedItems.map(name => ({ name, issue: selectedChip || 'Other' }))
           : []
       };
 
@@ -969,7 +998,12 @@ const MenuPage = () => {
                   <div className="space-y-4">
                     <p className="text-sm text-gray-400 font-medium">What would you like to report?</p>
                     <button
-                      onClick={() => setReportStep('food')}
+                      onClick={() => {
+                        setSelectedItems([]);
+                        setSelectedChip('');
+                        setReportDescription('');
+                        setReportStep('food');
+                      }}
                       className="w-full text-left p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 rounded-xl transition-all flex items-center justify-between group cursor-pointer"
                     >
                       <span className="font-bold text-gray-200 flex items-center gap-3">
@@ -978,7 +1012,12 @@ const MenuPage = () => {
                       <span className="text-gray-500 group-hover:text-amber-500 transition-colors font-serif">→</span>
                     </button>
                     <button
-                      onClick={() => setReportStep('other')}
+                      onClick={() => {
+                        setSelectedItems([]);
+                        setSelectedChip('');
+                        setReportDescription('');
+                        setReportStep('other');
+                      }}
                       className="w-full text-left p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 rounded-xl transition-all flex items-center justify-between group cursor-pointer"
                     >
                       <span className="font-bold text-gray-200 flex items-center gap-3">
@@ -1033,18 +1072,15 @@ const MenuPage = () => {
                     {selectedItems.length > 0 && (
                       <div>
                         <label className="text-xs text-gray-500 font-bold uppercase tracking-wider block mb-2.5">
-                          Predefined Issue Chips
+                          Issue Reason
                         </label>
                         <div className="flex flex-wrap gap-2">
-                          {['Food is Cold', 'Poor Quality', 'Too Salty', 'Too Spicy', 'Undercooked', 'Overcooked', 'Other'].map(chip => {
+                          {['Food is Cold', 'Too Oily', 'Poor Quality', 'Too Salty', 'Too Spicy', 'Undercooked', 'Overcooked', 'Other'].map(chip => {
                             const isSelected = selectedChip === chip;
                             return (
                               <button
                                 key={chip}
-                                onClick={() => {
-                                  setSelectedChip(isSelected ? '' : chip);
-                                  if (chip !== 'Other') setReportDescription('');
-                                }}
+                                onClick={() => setSelectedChip(isSelected ? '' : chip)}
                                 className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all border cursor-pointer ${
                                   isSelected 
                                     ? 'bg-red-600 border-red-600 text-white shadow-[0_0_10px_rgba(239,68,68,0.3)]' 
@@ -1059,15 +1095,19 @@ const MenuPage = () => {
                       </div>
                     )}
 
-                    {selectedChip === 'Other' && (
+                    {selectedItems.length > 0 && (
                       <div>
                         <label className="text-xs text-gray-500 font-bold uppercase tracking-wider block mb-2.5">
-                          Please describe your problem
+                          {selectedChip && selectedChip !== 'Other'
+                            ? 'Additional Details (Optional)'
+                            : 'Please Describe Your Problem (Min 10 Characters)'}
                         </label>
                         <textarea
                           value={reportDescription}
                           onChange={(e) => setReportDescription(e.target.value)}
-                          placeholder="Please describe your problem in detail (minimum 10 characters)..."
+                          placeholder={selectedChip && selectedChip !== 'Other'
+                            ? `Optional: add details about "${selectedChip}"...`
+                            : 'Please describe your problem in detail (minimum 10 characters)...'}
                           rows={3}
                           className="w-full p-4 bg-white/5 border border-white/10 rounded-xl focus:outline-none focus:ring-1 focus:ring-red-500/50 focus:border-red-500/50 transition-all font-medium placeholder:text-gray-600 text-gray-200 text-sm outline-none resize-none"
                         />
@@ -1076,14 +1116,23 @@ const MenuPage = () => {
 
                     <div className="flex gap-3 pt-2">
                       <button
-                        onClick={() => setReportStep('type')}
+                        onClick={() => {
+                          setSelectedItems([]);
+                          setSelectedChip('');
+                          setReportDescription('');
+                          setReportStep('type');
+                        }}
                         className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 font-bold py-3.5 rounded-xl transition-colors uppercase tracking-wider text-xs cursor-pointer"
                       >
                         Back
                       </button>
                       <button
                         onClick={handleReportSubmit}
-                        disabled={isSubmittingReport || selectedItems.length === 0 || (selectedChip === 'Other' && reportDescription.trim().length < 10)}
+                        disabled={
+                          isSubmittingReport ||
+                          selectedItems.length === 0 ||
+                          ((!selectedChip || selectedChip === 'Other') && reportDescription.trim().length < 10)
+                        }
                         className="flex-1 bg-red-600 hover:bg-red-500 disabled:bg-gray-800 disabled:text-gray-600 disabled:cursor-not-allowed text-white font-black py-3.5 rounded-xl transition-all uppercase tracking-wider text-xs cursor-pointer shadow-[0_4px_12px_rgba(220,38,38,0.2)]"
                       >
                         {isSubmittingReport ? 'Submitting...' : 'Submit Report'}
@@ -1115,10 +1164,7 @@ const MenuPage = () => {
                           return (
                             <button
                               key={chip}
-                              onClick={() => {
-                                setSelectedChip(isSelected ? '' : chip);
-                                if (chip !== 'Other') setReportDescription('');
-                              }}
+                              onClick={() => setSelectedChip(isSelected ? '' : chip)}
                               className={`px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
                                 isSelected 
                                   ? 'bg-red-600 border-red-600 text-white shadow-[0_0_10px_rgba(239,68,68,0.3)]' 
@@ -1132,16 +1178,20 @@ const MenuPage = () => {
                       </div>
                     </div>
 
-                    {selectedChip === 'Other' && (
+                    {selectedChip && (
                       <div>
                         <label className="text-xs text-gray-500 font-bold uppercase tracking-wider block mb-2.5">
-                          Please describe your problem
+                          {selectedChip === 'Other'
+                            ? 'Please Describe Your Problem (Min 10 Characters)'
+                            : 'Additional Details (Optional)'}
                         </label>
                         <textarea
                           value={reportDescription}
                           onChange={(e) => setReportDescription(e.target.value)}
-                          placeholder="Please describe your problem in detail (minimum 10 characters)..."
-                          rows={4}
+                          placeholder={selectedChip === 'Other'
+                            ? 'Please describe your problem in detail (minimum 10 characters)...'
+                            : `Optional: add details about "${selectedChip}"...`}
+                          rows={3}
                           className="w-full p-4 bg-white/5 border border-white/10 rounded-xl focus:outline-none focus:ring-1 focus:ring-red-500/50 focus:border-red-500/50 transition-all font-medium placeholder:text-gray-600 text-gray-200 text-sm outline-none resize-none"
                         />
                       </div>
@@ -1149,7 +1199,12 @@ const MenuPage = () => {
 
                     <div className="flex gap-3 pt-2">
                       <button
-                        onClick={() => setReportStep('type')}
+                        onClick={() => {
+                          setSelectedItems([]);
+                          setSelectedChip('');
+                          setReportDescription('');
+                          setReportStep('type');
+                        }}
                         className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 font-bold py-3.5 rounded-xl transition-colors uppercase tracking-wider text-xs cursor-pointer"
                       >
                         Back

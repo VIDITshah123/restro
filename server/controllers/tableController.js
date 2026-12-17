@@ -20,14 +20,20 @@ const slugify = (text) => {
  * Always follows merged_with_id links up to the primary table (cycle-safe).
  */
 const resolveMergedGroup = (tableId) => {
-  const parsedId = parseInt(tableId);
-  if (!parsedId || Number.isNaN(parsedId)) {
-    return { primaryId: parsedId, primaryTable: null, groupIds: [] };
+  const raw = String(tableId || '').trim();
+  if (!raw) {
+    return { primaryId: null, primaryTable: null, groupIds: [] };
   }
 
-  let current = db.prepare('SELECT * FROM tables WHERE id = ?').get(parsedId);
+  const isNumeric = /^\d+$/.test(raw);
+  const parsedId = isNumeric ? parseInt(raw, 10) : null;
+
+  let current = isNumeric
+    ? db.prepare('SELECT * FROM tables WHERE id = ?').get(parsedId)
+    : db.prepare('SELECT * FROM tables WHERE LOWER(slug) = LOWER(?) AND COALESCE(is_deleted, 0) = 0').get(raw);
+
   if (!current) {
-    return { primaryId: parsedId, primaryTable: null, groupIds: [parsedId] };
+    return { primaryId: parsedId, primaryTable: null, groupIds: parsedId ? [parsedId] : [] };
   }
 
   const visited = new Set([current.id]);
