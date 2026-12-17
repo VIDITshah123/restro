@@ -291,16 +291,16 @@ const ensureInitialSeed = async (db) => {
     return;
   }
 
-  const tablesCheck = db.prepare("SELECT COUNT(*) as count FROM tables WHERE id NOT IN (9991, 9992) AND COALESCE(is_deleted, 0) = 0").get();
+  const tablesCheck = db.prepare('SELECT COUNT(*) as count FROM tables WHERE id NOT IN (9991, 9992)').get();
   if ((tablesCheck?.count || 0) === 0) {
-    const insertTable = db.prepare('INSERT INTO tables (table_number, capacity, slug, is_deleted) VALUES (?, ?, ?, 0)');
+    const insertTable = db.prepare('INSERT OR IGNORE INTO tables (table_number, capacity, slug, is_deleted) VALUES (?, ?, ?, 0)');
     for (let i = 1; i <= 5; i++) {
       insertTable.run(`T${i}`, 4, `t${i}`);
     }
     console.log('[DB Bootstrap] Seeded initial 5 tables.');
   }
 
-  const menuCheck = db.prepare('SELECT COUNT(*) as count FROM menu_items WHERE is_hidden = 0').get();
+  const menuCheck = db.prepare('SELECT COUNT(*) as count FROM menu_items').get();
   if ((menuCheck?.count || 0) === 0) {
     const sampleItems = [
       { name: 'Paneer Tikka', description: 'Char-grilled cottage cheese marinated in spiced yogurt', price: 260, cost: 90, category: 'Starters', is_veg: 1, tags: '["Spicy"]' },
