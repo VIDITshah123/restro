@@ -1,17 +1,16 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { toISTFull } from '../../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
 import {
   Download, Trash2, X, FileText, Printer, Plus,
-  ChevronDown, ChevronRight, ShoppingBag, Bike, Utensils, Globe, Clock, Lock
+  ChevronDown, ChevronRight, ShoppingBag, Bike, Utensils, Globe, Clock, AlertTriangle
 } from 'lucide-react';
 import AppDialog, { useDialog } from '../../components/AppDialog';
 import ThermalReceipt from '../../components/admin/ThermalReceipt';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
-import PendingCostLockCard from '../../components/admin/PendingCostLockCard';
 import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
 
@@ -201,8 +200,7 @@ const OrdersPage = () => {
 
   // Default is Session Wise as requested!
                   const [reportType, setReportType] = useState('Session Wise');
-                  const isRevenueReportTab = ['Table Wise', 'Dish Wise', 'Payment Wise', 'Time Wise'].includes(reportType);
-                  const revenueReportsLocked = costStatus?.reportsUnlocked === false || Number(costStatus?.pendingCount || 0) > 0;
+                  const hasMissingCosts = costStatus?.reportsUnlocked === false || Number(costStatus?.pendingCount || 0) > 0;
                   const [dishReport, setDishReport] = useState([]);
                   const [sortConfig, setSortConfig] = useState({key: 'placed_at', direction: 'desc' });
                   const [dateRange, setDateRange] = useState({start: '', end: '' });
@@ -468,24 +466,19 @@ const OrdersPage = () => {
                             onChange={e => setReportType(e.target.value)}
                             className={selectClass}
                           >
-                            {['Session Wise', 'Order Wise', 'Table Wise', 'Dish Wise', 'Payment Wise', 'Time Wise'].map(o => {
-                              const lockedOpt = revenueReportsLocked && ['Table Wise', 'Dish Wise', 'Payment Wise', 'Time Wise'].includes(o);
-                              return (
-                                <option key={o} value={o}>
-                                  {o === 'Session Wise' ? 'Session Wise (Grouped)' : `${o}${lockedOpt ? ' (Locked)' : ''}`}
-                                </option>
-                              );
-                            })}
+                            {['Session Wise', 'Order Wise', 'Table Wise', 'Dish Wise', 'Payment Wise', 'Time Wise'].map(o => (
+                              <option key={o} value={o}>
+                                {o === 'Session Wise' ? 'Session Wise (Grouped)' : o}
+                              </option>
+                            ))}
                           </select>
 
-                            {!(revenueReportsLocked && isRevenueReportTab) && (
-                              <button
-                                onClick={handleExport}
-                                className="flex items-center gap-2 bg-green-500/10 text-green-400 border border-green-500/20 hover:bg-green-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all uppercase tracking-wider cursor-pointer"
-                              >
-                                <Download size={14} /> Export
-                              </button>
-                            )}
+                            <button
+                              onClick={handleExport}
+                              className="flex items-center gap-2 bg-green-500/10 text-green-400 border border-green-500/20 hover:bg-green-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all uppercase tracking-wider cursor-pointer"
+                            >
+                              <Download size={14} /> Export
+                            </button>
 
                               <button
                                 onClick={clearHistory}
@@ -496,19 +489,25 @@ const OrdersPage = () => {
                             </div>
                           </motion.div>
 
+                            {hasMissingCosts && (
+                              <div className="mb-4 bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs text-amber-100">
+                                  <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+                                  <span>
+                                    Analytics regarding cost price &amp; profit will not be fully accurate as{' '}
+                                    <strong>{costStatus?.pendingCount || 0} item(s)</strong> have a missing cost price.
+                                  </span>
+                                </div>
+                                <Link
+                                  to="/admin/menu?filter=missing_cost"
+                                  className="px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-semibold text-[11px]"
+                                >
+                                  Add Costs in Menu
+                                </Link>
+                              </div>
+                            )}
+
                             {/* Main Table Container */}
-                            {revenueReportsLocked && isRevenueReportTab ? (
-                              <PendingCostLockCard
-                                costPriceStatus={costStatus}
-                                title={`${reportType} Revenue Report Locked`}
-                                description={`First add the cost price of the ${costStatus?.pendingCount || 0} pending menu item(s) below to unlock ${reportType} revenue and sales breakdowns.`}
-                                onUnlocked={(nextStatus) => {
-                                  if (nextStatus) setCostStatus(nextStatus);
-                                  outletContext.refreshRestaurantSettings?.();
-                                  fetchData();
-                                }}
-                              />
-                            ) : (
                             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="bg-[#0f0f0f] border border-white/5 rounded-2xl overflow-x-auto shadow-2xl">
 
                               {/* 1. SESSION WISE VIEW (Primary Grouped View) */}
@@ -797,7 +796,6 @@ const OrdersPage = () => {
                               )}
 
                             </motion.div>
-                            )}
 
                             {/* Session Detail Modal */}
                             <AnimatePresence>

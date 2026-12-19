@@ -1,13 +1,13 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api';
-import { Lock, AlertTriangle, CheckCircle2, Save, ExternalLink, Search, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Save, ExternalLink, Search, Loader2 } from 'lucide-react';
 
 const PendingCostLockCard = ({
   costPriceStatus = null,
   onUnlocked,
-  title = 'Revenue & Profit Reports Locked',
-  description = 'Cost price is optional while creating menu items, so you can build your menu freely. To view accurate revenue, margin, and net profit reports, first add the cost price of the pending menu items below.',
+  title = 'Missing Menu Cost Prices',
+  description = 'Cost price is optional while creating menu items. Add missing cost prices below so cost and net profit analytics stay completely accurate.',
   compact = false
 }) => {
   const [items, setItems] = useState(costPriceStatus?.pendingItems || []);
@@ -91,7 +91,7 @@ const PendingCostLockCard = ({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0">
-            <Lock size={20} className="text-amber-400" />
+            <AlertTriangle size={20} className="text-amber-400" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">

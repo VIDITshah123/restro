@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
-import { IndianRupee, ShoppingBag, TrendingUp, Sparkles, Lock, AlertTriangle } from 'lucide-react';
+import { IndianRupee, ShoppingBag, TrendingUp, Sparkles, AlertTriangle } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import SafeChartContainer from '../../components/common/SafeChartContainer';
 
-const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor, locked = false }) => (
+const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor }) => (
   <motion.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
@@ -19,19 +19,12 @@ const StatCard = ({ label, value, prefix, icon: Icon, delay, glowColor, locked =
       <div className="flex items-center justify-between mb-4">
         <span className="text-xs text-gray-500 uppercase tracking-widest font-bold">{label}</span>
         <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
-          {locked ? <Lock size={16} className="text-amber-400" strokeWidth={1.75} /> : <Icon size={18} className="text-amber-500" strokeWidth={1.5} />}
+          <Icon size={18} className="text-amber-500" strokeWidth={1.5} />
         </div>
       </div>
-      {locked ? (
-        <div className="flex items-center gap-2 text-amber-300/90">
-          <span className="text-lg font-black tracking-tight">Locked</span>
-          <span className="text-[11px] text-gray-500 font-medium">Add pending cost prices</span>
-        </div>
-      ) : (
-        <p className="text-3xl font-black text-gray-100 tracking-tight">
-          {prefix}{typeof value === 'number' ? value.toLocaleString('en-IN') : value}
-        </p>
-      )}
+      <p className="text-3xl font-black text-gray-100 tracking-tight">
+        {prefix}{typeof value === 'number' ? value.toLocaleString('en-IN') : value}
+      </p>
     </div>
   </motion.div>
 );
@@ -120,7 +113,7 @@ const DashboardPage = () => {
     };
   }, []);
 
-  const revenueLocked = costStatus?.reportsUnlocked === false || Number(costStatus?.pendingCount || 0) > 0;
+  const hasMissingCosts = costStatus?.reportsUnlocked === false || Number(costStatus?.pendingCount || 0) > 0;
 
   const safePeakHours = Array.isArray(peakHours) && peakHours.length > 0 ? peakHours : new Array(24).fill(0);
 
@@ -138,28 +131,26 @@ const DashboardPage = () => {
         <p className="text-gray-500 text-sm mt-1 font-medium uppercase tracking-widest">Today's overview</p>
       </motion.div>
 
-      {/* Pending Cost Price Notice */}
-      {revenueLocked && (
-        <div className="mb-6 bg-amber-500/10 border border-amber-500/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <AlertTriangle size={18} className="text-amber-400 shrink-0 mt-0.5" />
-            <div className="text-xs sm:text-sm text-amber-100">
-              <strong className="font-bold">Revenue &amp; Profit Reports Locked:</strong>{' '}
-              First add the cost price of{' '}
-              <strong>{costStatus?.pendingCount || 0} pending item(s)</strong>{' '}
-              to unlock revenue, avg order value, and profit analytics.
-            </div>
+      {/* Non-blocking Missing Cost Price Accuracy Notice */}
+      {hasMissingCosts && (
+        <div className="mb-5 bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-amber-100">
+            <AlertTriangle size={15} className="text-amber-400 shrink-0" />
+            <span>
+              Analytics regarding cost price &amp; profit will not be fully accurate as{' '}
+              <strong>{costStatus?.pendingCount || 0} item(s)</strong> have a missing cost price.
+            </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              to="/admin/analytics"
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider"
+              to="/admin/analytics?costs=1"
+              className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-amber-300 font-bold text-[11px]"
             >
-              Add Pending Costs
+              Add Costs
             </Link>
             <Link
               to="/admin/menu?filter=missing_cost"
-              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold text-xs"
+              className="px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-semibold text-[11px]"
             >
               Open Menu
             </Link>
@@ -169,9 +160,9 @@ const DashboardPage = () => {
 
       {/* Stat Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
-        <StatCard label="Total Revenue"       value={stats?.revenue ?? 0}       prefix="₹" icon={IndianRupee} delay={0}    glowColor="rgba(251,191,36,0.04)" locked={revenueLocked} />
+        <StatCard label="Total Revenue"       value={stats?.revenue ?? 0}       prefix="₹" icon={IndianRupee} delay={0}    glowColor="rgba(251,191,36,0.04)" />
         <StatCard label="Total Orders"        value={stats?.totalOrders ?? 0}   prefix=""  icon={ShoppingBag}  delay={0.1}  glowColor="rgba(139,92,246,0.04)" />
-        <StatCard label="Avg. Order Value"    value={stats?.avgOrderValue ?? 0} prefix="₹" icon={TrendingUp}   delay={0.2}  glowColor="rgba(34,197,94,0.04)"  locked={revenueLocked} />
+        <StatCard label="Avg. Order Value"    value={stats?.avgOrderValue ?? 0} prefix="₹" icon={TrendingUp}   delay={0.2}  glowColor="rgba(34,197,94,0.04)" />
       </div>
 
       {/* Peak Hours Chart */}

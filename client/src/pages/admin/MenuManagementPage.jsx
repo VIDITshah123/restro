@@ -560,7 +560,7 @@ const MenuManagementPage = () => {
           <div className="flex items-center gap-2.5 text-xs text-amber-200">
             <AlertTriangle size={16} className="text-amber-400 shrink-0" />
             <span>
-              <strong>{pendingCostCount} item{pendingCostCount === 1 ? '' : 's'}</strong> {pendingCostCount === 1 ? 'has' : 'have'} no cost price yet. Cost price is optional for ordering, but <strong>Revenue &amp; Profit Reports</strong> stay locked until cost prices are added for pending items.
+              <strong>{pendingCostCount} item{pendingCostCount === 1 ? '' : 's'}</strong> {pendingCostCount === 1 ? 'has' : 'have'} no cost price yet. Cost price is optional, though analytics regarding cost price &amp; profit will not be fully accurate until cost prices are added.
             </span>
           </div>
           {filterCostStatus !== 'missing' ? (

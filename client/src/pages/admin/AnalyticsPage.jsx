@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
 import {
@@ -10,7 +10,7 @@ import SafeChartContainer from '../../components/common/SafeChartContainer';
 import PendingCostLockCard from '../../components/admin/PendingCostLockCard';
 import {
   Download, TrendingUp, IndianRupee, ShoppingBag, Percent,
-  Calendar, Award, Grid, Layers
+  Calendar, Award, Grid, Layers, AlertTriangle, ChevronDown, ChevronUp
 } from 'lucide-react';
 
 const COLORS = ['#f59e0b', '#8b5cf6', '#10b981', '#ef4444', '#3b82f6', '#ec4899'];
@@ -28,7 +28,7 @@ const toLocalYmd = (dateObj) => {
   return `${y}-${m}-${d}`;
 };
 
-const KpiCard = ({ label, value, icon: Icon, color, delay }) => (
+const KpiCard = ({ label, value, subtitle, icon: Icon, color, delay }) => (
   <motion.div
     initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay }}
     className="bg-[#0f0f0f] border border-white/5 rounded-2xl p-5 sm:p-6 relative overflow-hidden"
@@ -40,6 +40,7 @@ const KpiCard = ({ label, value, icon: Icon, color, delay }) => (
       </div>
     </div>
     <h3 className="text-2xl sm:text-3xl font-black text-gray-100 tracking-tight">{value}</h3>
+    {subtitle && <p className="text-[11px] text-gray-500 mt-1.5">{subtitle}</p>}
   </motion.div>
 );
 
@@ -63,10 +64,12 @@ const SectionCard = ({ title, subtitle, icon: Icon, children, delay = 0 }) => (
 
 const AnalyticsPage = () => {
   const outletContext = useOutletContext() || {};
+  const [searchParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState('all'); // 'today' | '7d' | '30d' | 'all' | 'custom'
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  const [showPendingCosts, setShowPendingCosts] = useState(() => searchParams.get('costs') === '1');
 
   const applyPreset = (key) => {
     setPreset(key);
@@ -166,36 +169,16 @@ const AnalyticsPage = () => {
   }
 
   const costPriceStatus = data.costPriceStatus || { reportsUnlocked: true, pendingCount: 0 };
-  const reportsLocked = costPriceStatus.reportsUnlocked === false || Number(costPriceStatus.pendingCount || 0) > 0;
-
-  if (reportsLocked) {
-    return (
-      <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200 space-y-6">
-        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
-          <h1 className="text-2xl sm:text-3xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
-            Analytics
-          </h1>
-          <p className="text-gray-500 text-xs sm:text-sm mt-1 uppercase tracking-widest">
-            Reports &amp; Performance Hub
-          </p>
-        </motion.div>
-
-        <PendingCostLockCard
-          costPriceStatus={costPriceStatus}
-          onUnlocked={() => {
-            outletContext.refreshRestaurantSettings?.();
-            fetchAnalytics();
-          }}
-        />
-      </div>
-    );
-  }
+  const hasMissingCosts = costPriceStatus.reportsUnlocked === false || Number(costPriceStatus.pendingCount || 0) > 0;
 
   const dailyTrend = data.dailyTrend || [];
   const channelBreakdown = data.channelBreakdown || [];
   const waiterLeaderboard = data.waiterLeaderboard || [];
   const tableLeaderboard = data.tableLeaderboard || [];
   const totalChannelRevenue = channelBreakdown.reduce((s, c) => s + (c.revenue || 0), 0);
+  const profitSubtext = (hasMissingCosts || data.profitData?.partialCostData)
+    ? `From items with cost price (${Number(data.profitData?.grossSales || 0) > 0 ? `₹${Number(data.profitData.grossSales).toLocaleString('en-IN')} sales` : 'awaiting costed orders'})`
+    : undefined;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[#0a0a0a] text-gray-200 space-y-6">
@@ -225,6 +208,50 @@ const AnalyticsPage = () => {
           </button>
         </div>
       </motion.div>
+
+      {/* Missing Cost Price Accuracy Notice (Non-blocking) */}
+      {hasMissingCosts && (
+        <div className="space-y-3">
+          <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-amber-100">
+              <AlertTriangle size={15} className="text-amber-400 shrink-0" />
+              <span>
+                Analytics regarding cost price &amp; profit will not be fully accurate as{' '}
+                <strong>{costPriceStatus.pendingCount || 0} item(s)</strong> have a missing cost price.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowPendingCosts(v => !v)}
+                className="flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-amber-300 font-bold text-[11px] cursor-pointer"
+              >
+                <span>Add Missing Costs ({costPriceStatus.pendingCount || 0})</span>
+                {showPendingCosts ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              <Link
+                to="/admin/menu?filter=missing_cost"
+                className="px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-semibold text-[11px]"
+              >
+                Open Menu
+              </Link>
+            </div>
+          </div>
+
+          {showPendingCosts && (
+            <PendingCostLockCard
+              costPriceStatus={costPriceStatus}
+              title="Missing Menu Cost Prices"
+              description="Add cost prices below to improve net profit and margin accuracy. All other analytics remain available."
+              onUnlocked={(nextStatus) => {
+                if (nextStatus?.reportsUnlocked) setShowPendingCosts(false);
+                outletContext.refreshRestaurantSettings?.();
+                fetchAnalytics();
+              }}
+            />
+          )}
+        </div>
+      )}
 
       {/* Date Range Filter Bar */}
       <div className="bg-[#0f0f0f] border border-white/5 rounded-2xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -284,7 +311,7 @@ const AnalyticsPage = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard label="Total Revenue"   value={`₹${Number(data.summary.revenue || 0).toLocaleString('en-IN')}`} icon={IndianRupee} color="#f59e0b" delay={0} />
         <KpiCard label="Total Orders"    value={data.summary.totalOrders || 0} icon={ShoppingBag} color="#8b5cf6" delay={0.05} />
-        <KpiCard label="Net Profit"      value={`₹${Number(data.profitData.netProfit || 0).toLocaleString('en-IN')}`} icon={TrendingUp} color="#10b981" delay={0.1} />
+        <KpiCard label="Net Profit"      value={`₹${Number(data.profitData.netProfit || 0).toLocaleString('en-IN')}`} subtitle={profitSubtext} icon={TrendingUp} color="#10b981" delay={0.1} />
         <KpiCard label="Avg Order Value" value={`₹${data.summary.avgOrderValue || 0}`} icon={Percent} color="#3b82f6" delay={0.15} />
       </div>
 

@@ -63,27 +63,33 @@ const getComprehensiveAnalytics = (req, res) => {
       WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${todayFilter}
     `).get(...todayParams);
 
-    if (!costPriceStatus.reportsUnlocked) {
-      return res.json({
-        success: true,
-        data: {
-          costPriceStatus,
-          summary: { totalOrders: summary.totalOrders, revenue: null, avgOrderValue: null },
-          todaySummary: { totalOrders: todaySummary.totalOrders, revenue: null },
-          paymentBreakdown: [],
-          profitData: { grossSales: null, totalCost: null, netProfit: null, locked: true },
-          todayProfitData: { grossSales: null, totalCost: null, netProfit: null, locked: true },
-          topDishes: [],
-          leastDishes: [],
-          categoryPerformance: [],
-          dailyTrend: [],
-          revenue7Days: [],
-          channelBreakdown: [],
-          waiterLeaderboard: [],
-          tableLeaderboard: [],
-        }
-      });
-    }
+    const computeProfitSummary = (filterSql, filterParams) => {
+      const row = db.prepare(`
+        SELECT
+          COALESCE(SUM(CASE WHEN COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) > 0 THEN oi.price * oi.quantity ELSE 0 END), 0) as grossSales,
+          COALESCE(SUM(CASE WHEN COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) > 0 THEN COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) * oi.quantity ELSE 0 END), 0) as totalCost,
+          COALESCE(SUM(CASE WHEN COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) <= 0 THEN oi.price * oi.quantity ELSE 0 END), 0) as uncostedSales,
+          COALESCE(SUM(CASE WHEN COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) <= 0 THEN oi.quantity ELSE 0 END), 0) as uncostedItemQty
+        FROM order_items oi
+        JOIN menu_items m ON oi.menu_item_id = m.id
+        JOIN orders o ON oi.order_id = o.id
+        WHERE o.is_hidden = 0 AND o.status = 'billed'
+          AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
+          ${filterSql}
+      `).get(...filterParams);
+
+      const grossSales = parseFloat(Number(row?.grossSales || 0).toFixed(2));
+      const totalCost = parseFloat(Number(row?.totalCost || 0).toFixed(2));
+      const uncostedSales = parseFloat(Number(row?.uncostedSales || 0).toFixed(2));
+      return {
+        grossSales,
+        totalCost,
+        netProfit: parseFloat((grossSales - totalCost).toFixed(2)),
+        uncostedSales,
+        uncostedItemQty: Number(row?.uncostedItemQty || 0),
+        partialCostData: uncostedSales > 0
+      };
+    };
 
     // 2. Payment Method Breakdown (respects date filter)
     const paymentBreakdown = db.prepare(`
@@ -96,32 +102,9 @@ const getComprehensiveAnalytics = (req, res) => {
       ORDER BY revenue DESC
     `).all(...params);
 
-    // 3. Profit & Margin Tracking (falls back to current menu_items.cost_price if historical order item had 0)
-    const profitData = db.prepare(`
-      SELECT
-        COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
-        COALESCE(SUM(COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) * oi.quantity), 0) as totalCost
-      FROM order_items oi
-      JOIN menu_items m ON oi.menu_item_id = m.id
-      JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 AND o.status = 'billed'
-        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
-        ${oTimeFilter}
-    `).get(...oParams);
-    profitData.netProfit = parseFloat((profitData.grossSales - profitData.totalCost).toFixed(2));
-
-    const todayProfitData = db.prepare(`
-      SELECT
-        COALESCE(SUM(oi.price * oi.quantity), 0) as grossSales,
-        COALESCE(SUM(COALESCE(NULLIF(oi.cost_price, 0), m.cost_price, 0) * oi.quantity), 0) as totalCost
-      FROM order_items oi
-      JOIN menu_items m ON oi.menu_item_id = m.id
-      JOIN orders o ON oi.order_id = o.id
-      WHERE o.is_hidden = 0 AND o.status = 'billed'
-        AND (oi.is_cancelled = 0 OR oi.is_cancelled IS NULL)
-        ${oTodayFilter}
-    `).get(...oTodayParams);
-    todayProfitData.netProfit = parseFloat((todayProfitData.grossSales - todayProfitData.totalCost).toFixed(2));
+    // 3. Profit & Margin Tracking (computed across items with cost price > 0)
+    const profitData = computeProfitSummary(oTimeFilter, oParams);
+    const todayProfitData = computeProfitSummary(oTodayFilter, oTodayParams);
 
     // 4. Dish Performance (Best & Least)
     const dishPerformance = db.prepare(`
@@ -248,9 +231,6 @@ const getComprehensiveAnalytics = (req, res) => {
 const getTopDishes = (req, res) => {
   try {
     const costPriceStatus = getCostPriceStatus(db);
-    if (!costPriceStatus.reportsUnlocked) {
-      return res.json({ success: true, data: [], costPriceStatus });
-    }
     const limit = req.query.limit ? parseInt(req.query.limit, 10) : 10;
     const start = (req.query.start || '').trim();
     const end = (req.query.end || '').trim();
