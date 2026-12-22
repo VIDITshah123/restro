@@ -731,7 +731,12 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                               {!pureVeg && (
                                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
                               )}
-                              <h4 className="font-bold text-sm text-gray-100 leading-snug line-clamp-2">{item.name}</h4>
+                              <h4 className="font-bold text-sm text-gray-100 leading-snug line-clamp-2">
+                                {item.name}
+                                {Boolean(item.is_spicy) && (
+                                  <span className="ml-1.5 inline-block align-middle text-xs" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                                )}
+                              </h4>
                             </div>
                             <div className="text-right shrink-0">
                               <span className="text-xs text-amber-400 font-mono font-black">
@@ -1261,7 +1266,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                         {!pureVeg && (
                           <span className={`w-2.5 h-2.5 rounded-full ${customizingItem.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
                         )}
-                        <h3 className="font-serif font-black text-base text-gray-100">{customizingItem.name}</h3>
+                        <h3 className="font-serif font-black text-base text-gray-100 flex items-center gap-2 flex-wrap">
+                          <span>{customizingItem.name}</span>
+                          {Boolean(customizingItem.is_spicy) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-red-500/15 border border-red-500/35 text-red-400">
+                              🌶️ Spicy
+                            </span>
+                          )}
+                        </h3>
                       </div>
                       <p className="text-xs text-amber-400/90 font-mono mt-0.5">
                         {activePricingPlatform ? `${activePricingPlatform} Price` : 'Store Price'}: ₹{totals.basePrice}

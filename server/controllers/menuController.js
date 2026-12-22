@@ -7,6 +7,16 @@ const emitCostStatus = (req) => {
   }
 };
 
+const parseIsSpicy = (val, fallback = 0) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (typeof val === 'number') return val ? 1 : 0;
+  const s = String(val).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'y', 'spicy', 'hot'].includes(s)) return 1;
+  if (['0', 'false', 'no', 'n', 'mild', 'not spicy', 'non-spicy'].includes(s)) return 0;
+  return fallback;
+};
+
 const getMenu = (req, res) => {
   const pureVeg = isPureVeg(db);
   const items = pureVeg
@@ -89,7 +99,7 @@ const parseOptionalPrice = (val) => {
 const createMenuItem = (req, res) => {
   const {
     name, description, price, cost_price, swiggy_price, zomato_price,
-    category, image_url, is_veg, tags, is_available, station = ''
+    category, image_url, is_veg, is_spicy, tags, is_available, station = ''
   } = req.body;
   const quota = checkQuota(db, {
     limitField: 'maxMenuItems',
@@ -106,10 +116,11 @@ const createMenuItem = (req, res) => {
   }
   const pureVeg = isPureVeg(db);
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : 1);
+  const effectiveIsSpicy = parseIsSpicy(is_spicy, 0);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const insert = db.prepare(`
-    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, image_url, is_veg, tags, is_available, station)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, image_url, is_veg, is_spicy, tags, is_available, station)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const info = insert.run(
     name,
@@ -121,6 +132,7 @@ const createMenuItem = (req, res) => {
     category,
     image_url,
     effectiveIsVeg,
+    effectiveIsSpicy,
     serializedTags,
     is_available !== undefined ? is_available : 1,
     station || ''
@@ -134,22 +146,23 @@ const updateMenuItem = (req, res) => {
   const { id } = req.params;
   const {
     name, description, price, cost_price, swiggy_price, zomato_price,
-    category, image_url, is_veg, tags, is_available, station
+    category, image_url, is_veg, is_spicy, tags, is_available, station
   } = req.body;
   const pureVeg = isPureVeg(db);
-  const existing = db.prepare('SELECT station, is_veg, swiggy_price, zomato_price FROM menu_items WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT station, is_veg, is_spicy, swiggy_price, zomato_price FROM menu_items WHERE id = ?').get(id);
   const nextStation = station !== undefined ? station : (existing?.station || '');
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : (existing?.is_veg ?? 1));
+  const effectiveIsSpicy = is_spicy !== undefined ? parseIsSpicy(is_spicy, existing?.is_spicy ?? 0) : (existing?.is_spicy ?? 0);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const parsedCost = Math.max(0, parseFloat(cost_price) || 0);
   const nextSwiggy = swiggy_price !== undefined ? parseOptionalPrice(swiggy_price) : (existing?.swiggy_price ?? null);
   const nextZomato = zomato_price !== undefined ? parseOptionalPrice(zomato_price) : (existing?.zomato_price ?? null);
   const update = db.prepare(`
     UPDATE menu_items 
-    SET name=?, description=?, price=?, cost_price=?, swiggy_price=?, zomato_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
+    SET name=?, description=?, price=?, cost_price=?, swiggy_price=?, zomato_price=?, category=?, image_url=?, is_veg=?, is_spicy=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, parsedCost, nextSwiggy, nextZomato, category, image_url, effectiveIsVeg, serializedTags, is_available, nextStation, id);
+  update.run(name, description, price, parsedCost, nextSwiggy, nextZomato, category, image_url, effectiveIsVeg, effectiveIsSpicy, serializedTags, is_available, nextStation, id);
   emitCostStatus(req);
   if (req.io) req.io.of('/customer').emit('menu:updated', { itemId: parseInt(id, 10) });
   res.json({ success: true, costPriceStatus: getCostPriceStatus(db) });
@@ -193,17 +206,17 @@ const bulkImportMenu = (req, res) => {
     : Infinity;
 
   const insertItem = db.prepare(`
-    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, is_veg, tags, is_available)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, is_veg, is_spicy, tags, is_available)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const updateItem = db.prepare(`
     UPDATE menu_items
     SET description = ?, price = ?, cost_price = ?, swiggy_price = ?, zomato_price = ?,
-        category = ?, is_veg = ?, tags = ?, is_available = ?, updated_at = datetime('now')
+        category = ?, is_veg = ?, is_spicy = ?, tags = ?, is_available = ?, updated_at = datetime('now')
     WHERE id = ?
   `);
   const checkItem = db.prepare(`
-    SELECT id, cost_price, swiggy_price, zomato_price, is_available
+    SELECT id, cost_price, swiggy_price, zomato_price, is_available, is_spicy
     FROM menu_items
     WHERE name COLLATE NOCASE = ? AND is_hidden = 0
   `);
@@ -252,6 +265,10 @@ const bulkImportMenu = (req, res) => {
 
         const effectiveIsVeg = pureVeg ? 1 : (normalizedVegStr !== '' ? (isExplicitNonVeg ? 0 : 1) : 1);
 
+        const effectiveIsSpicy = item.is_spicy !== undefined && item.is_spicy !== ''
+          ? parseIsSpicy(item.is_spicy, 0)
+          : null;
+
         const rawAvail = item.is_available;
         const availStr = rawAvail !== undefined && rawAvail !== null ? String(rawAvail).trim().toLowerCase() : '';
         const effectiveAvail = availStr === ''
@@ -277,6 +294,7 @@ const bulkImportMenu = (req, res) => {
             nextZomato !== undefined ? nextZomato : (existing.zomato_price ?? null),
             cleanCategory,
             effectiveIsVeg,
+            effectiveIsSpicy !== null ? effectiveIsSpicy : (existing.is_spicy ?? 0),
             serializedTags,
             effectiveAvail !== null ? effectiveAvail : (existing.is_available ?? 1),
             itemId
@@ -296,6 +314,7 @@ const bulkImportMenu = (req, res) => {
             nextZomato !== undefined ? nextZomato : null,
             cleanCategory,
             effectiveIsVeg,
+            effectiveIsSpicy !== null ? effectiveIsSpicy : 0,
             serializedTags,
             effectiveAvail !== null ? effectiveAvail : 1
           );

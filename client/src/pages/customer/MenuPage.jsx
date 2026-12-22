@@ -566,7 +566,12 @@ const MenuPage = () => {
                 >
                   <div>
                     <div className="flex justify-between items-start mb-1.5 gap-1.5">
-                      <h3 className={`font-bold text-sm line-clamp-2 leading-tight ${theme.recTitle}`} style={s.cardTextStyle}>{item.name}</h3>
+                      <h3 className={`font-bold text-sm line-clamp-2 leading-tight ${theme.recTitle}`} style={s.cardTextStyle}>
+                        {item.name}
+                        {Boolean(item.is_spicy) && (
+                          <span className="ml-1 inline-block align-middle text-xs" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                        )}
+                      </h3>
                       {!pureVeg && (
                         <span className={`shrink-0 w-2.5 h-2.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
                       )}
@@ -640,6 +645,11 @@ const MenuPage = () => {
                                   <span className={`w-2 h-2 rounded-full ${item.is_veg ? 'bg-green-600' : 'bg-red-600'}`}></span>
                                 </span>
                               )}
+                              {Boolean(item.is_spicy) && (
+                                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-red-600/90 text-white shadow flex items-center gap-0.5" title="Spicy Dish">
+                                  🌶️ Spicy
+                                </span>
+                              )}
                               {totalInCartQty > 0 && (
                                 <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white shadow flex items-center gap-1">
                                   <span className="w-1.5 h-1.5 rounded-full bg-white" />
@@ -653,7 +663,12 @@ const MenuPage = () => {
                               )}
                             </div>
 
-                            <h3 className={`font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`} style={s.cardTextStyle}>{item.name}</h3>
+                            <h3 className={`font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`} style={s.cardTextStyle}>
+                              {item.name}
+                              {Boolean(item.is_spicy) && (
+                                <span className="ml-1.5 inline-block align-middle text-xs sm:text-sm" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                              )}
+                            </h3>
                             {item.description && (
                               <p className={`text-[11px] sm:text-xs line-clamp-2 mt-1 leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>{item.description}</p>
                             )}
@@ -697,12 +712,17 @@ const MenuPage = () => {
                         /* Photo-Free Editorial Card Layout (zero Veg badge when Pure Veg / Veg & Jain active) */
                         <>
                           <div>
-                            {(!pureVeg || sizes.length > 0 || addons.length > 0 || totalInCartQty > 0) && (
+                            {(!pureVeg || Boolean(item.is_spicy) || sizes.length > 0 || addons.length > 0 || totalInCartQty > 0) && (
                               <div className="flex items-center justify-between gap-1.5 mb-2">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   {!pureVeg && (
                                     <span className={`w-3.5 h-3.5 border rounded-sm flex items-center justify-center shrink-0 ${item.is_veg ? 'border-green-600' : 'border-red-600'}`}>
                                       <span className={`w-1.5 h-1.5 rounded-full ${item.is_veg ? 'bg-green-600' : 'bg-red-600'}`}></span>
+                                    </span>
+                                  )}
+                                  {Boolean(item.is_spicy) && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 border border-red-500/35 text-red-500" title="Spicy Dish">
+                                      🌶️ Spicy
                                     </span>
                                   )}
                                   {totalInCartQty > 0 && (

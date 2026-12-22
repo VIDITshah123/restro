@@ -87,6 +87,7 @@ const runMigrations = () => {
     // Station-Based KOT Routing
     ensureColumn('categories', 'station', "TEXT NOT NULL DEFAULT 'Main Kitchen'");
     ensureColumn('menu_items', 'station', "TEXT DEFAULT ''");
+    ensureColumn('menu_items', 'is_spicy', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('kot', 'station', "TEXT NOT NULL DEFAULT 'Main Kitchen'");
 
     // Role-Based 4-Digit PIN Quick-Switch

@@ -89,6 +89,7 @@ const DishCustomizationModal = ({
       price: totals.unitPrice,
       cost_price: totals.unitCost,
       is_veg: item.is_veg,
+      is_spicy: item.is_spicy ? 1 : 0,
       specialNotes,
       quantity: qty
     });
@@ -111,7 +112,14 @@ const DishCustomizationModal = ({
         >
           <div className="flex justify-between items-start mb-5 shrink-0">
             <div>
-              <h2 className="text-xl sm:text-2xl font-serif font-black tracking-wide">{item.name}</h2>
+              <h2 className="text-xl sm:text-2xl font-serif font-black tracking-wide flex items-center gap-2 flex-wrap">
+                <span>{item.name}</span>
+                {Boolean(item.is_spicy) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-sans font-bold bg-red-500/15 border border-red-500/35 text-red-400">
+                    🌶️ Spicy
+                  </span>
+                )}
+              </h2>
               <p className={`text-sm font-semibold mt-0.5 ${theme.priceText}`} style={s.priceStyle}>
                 {selectedSize ? `${selectedSize.name} · ₹${totals.basePrice}` : `₹${totals.basePrice}`}
               </p>

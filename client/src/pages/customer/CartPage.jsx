@@ -203,7 +203,14 @@ const CartPage = () => {
             >
               <div className="flex justify-between items-start relative z-10">
                 <div className="flex-1 pr-4">
-                  <h3 className={`font-bold text-lg leading-tight mb-1 ${theme.cardText}`} style={s.cardTextStyle}>{item.name}</h3>
+                  <h3 className={`font-bold text-lg leading-tight mb-1 flex items-center gap-1.5 flex-wrap ${theme.cardText}`} style={s.cardTextStyle}>
+                    <span>{item.name}</span>
+                    {Boolean(item.is_spicy) && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 border border-red-500/35 text-red-400" title="Spicy Dish">
+                        🌶️ Spicy
+                      </span>
+                    )}
+                  </h3>
                   {item.specialNotes && (
                     <p className={`text-xs font-medium mt-1 leading-snug ${theme.cardMuted}`} style={s.cardMutedStyle}>📝 {item.specialNotes}</p>
                   )}
@@ -243,7 +250,12 @@ const CartPage = () => {
                   >
                     <div>
                       <div className="flex justify-between items-start mb-2 gap-1.5">
-                        <h4 className={`text-sm font-bold line-clamp-2 leading-tight ${theme.cardText}`} style={s.cardTextStyle}>{u.name}</h4>
+                        <h4 className={`text-sm font-bold line-clamp-2 leading-tight ${theme.cardText}`} style={s.cardTextStyle}>
+                          {u.name}
+                          {Boolean(u.is_spicy) && (
+                            <span className="ml-1 inline-block align-middle text-xs" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                          )}
+                        </h4>
                         {!pureVeg && (
                           <span className={`shrink-0 w-2 h-2 rounded-full ${u.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
                         )}

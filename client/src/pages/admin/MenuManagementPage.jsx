@@ -76,6 +76,7 @@ const MenuManagementPage = () => {
     category: '',
     image_url: '',
     is_veg: 1,
+    is_spicy: 0,
     is_available: 1,
     tags: []
   });
@@ -264,6 +265,7 @@ const MenuManagementPage = () => {
         category: item.category,
         image_url: item.image_url || '',
         is_veg: pureVeg ? 1 : item.is_veg,
+        is_spicy: item.is_spicy ? 1 : 0,
         is_available: item.is_available,
         tags: item.tags ? (typeof item.tags === 'string' ? JSON.parse(item.tags) : item.tags) : []
       };
@@ -275,7 +277,7 @@ const MenuManagementPage = () => {
     } else {
       setEditingItem(null);
       setFormData({
-        name: '', description: '', price: '', swiggy_price: '', zomato_price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_available: 1, tags: []
+        name: '', description: '', price: '', swiggy_price: '', zomato_price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_spicy: 0, is_available: 1, tags: []
       });
       setImagePreview(null);
       setComboSelections({});
@@ -334,6 +336,7 @@ const MenuManagementPage = () => {
     const payload = {
       ...formData,
       is_veg: pureVeg ? 1 : formData.is_veg,
+      is_spicy: formData.is_spicy ? 1 : 0,
       tags: JSON.stringify(formData.tags)
     };
     try {
@@ -617,6 +620,7 @@ const MenuManagementPage = () => {
       ['ZomatoPrice', 'No', 'Optional Zomato menu price (e.g. 249). Leave blank to auto-use StorePrice.'],
       ['CostPrice', 'No', 'Dish cost price for profit reports (e.g. 85). Optional.'],
       ...(pureVeg ? [] : [['IsVeg', 'No', 'Veg or Non-Veg (also accepts Yes/No or 1/0). Defaults to Veg.']]),
+      ['Spicy', 'No', 'Yes or No (also accepts 1/0 or true/false). Shows a red chili mark on spicy dishes. Defaults to No.'],
       ['Available', 'No', 'Yes or No (also accepts 1/0). Defaults to Yes.'],
       ['Description', 'No', 'Short menu description shown under the dish name.'],
       ['Tags', 'No', 'Comma-separated highlights, e.g. Bestseller, Cheesy'],
@@ -635,6 +639,7 @@ const MenuManagementPage = () => {
       { wch: 13 },
       { wch: 11 },
       ...(pureVeg ? [] : [{ wch: 10 }]),
+      { wch: 9 },
       { wch: 10 },
       { wch: 30 },
       { wch: 22 },
@@ -646,16 +651,16 @@ const MenuManagementPage = () => {
 
   const downloadFormat = () => {
     const headers = pureVeg
-      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
-      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
 
     const sampleRow1 = pureVeg
-      ? ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10']
-      : ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Veg', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10'];
+      ? ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10']
+      : ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Veg', 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10'];
 
     const sampleRow2 = pureVeg
-      ? ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30']
-      : ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Veg', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30'];
+      ? ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30']
+      : ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Veg', 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30'];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, buildMenuWorksheet([headers, sampleRow1, sampleRow2]), 'Menu');
@@ -670,8 +675,8 @@ const MenuManagementPage = () => {
     }
 
     const headers = pureVeg
-      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
-      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
 
     const rows = visibleItems.map(item => {
       let tagsArr = [];
@@ -692,6 +697,7 @@ const MenuManagementPage = () => {
       ];
       const vegCol = pureVeg ? [] : [item.is_veg === 0 ? 'Non-Veg' : 'Veg'];
       const tailCols = [
+        item.is_spicy ? 'Yes' : 'No',
         item.is_available ? 'Yes' : 'No',
         item.description || '',
         Array.isArray(tagsArr) ? tagsArr.join(', ') : '',
@@ -768,6 +774,11 @@ const MenuManagementPage = () => {
           }
           if (actualKeys.includes('Available')) {
             payloadItem.is_available = row.Available;
+          }
+          if (actualKeys.includes('Spicy')) {
+            payloadItem.is_spicy = row.Spicy;
+          } else if (actualKeys.includes('IsSpicy')) {
+            payloadItem.is_spicy = row.IsSpicy;
           }
 
           return payloadItem;
@@ -964,7 +975,14 @@ const MenuManagementPage = () => {
             {sortedMenu.map(item => (
               <tr key={item.id} className="hover:bg-white/[0.02] transition-colors">
                 <td className="px-5 py-4 font-bold text-gray-200">
-                  <div>{item.name}</div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>{item.name}</span>
+                    {Boolean(item.is_spicy) && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 border border-red-500/35 text-red-400" title="Spicy Dish">
+                        🌶️ Spicy
+                      </span>
+                    )}
+                  </div>
                   {((getDishSizes(item).length > 0) || (getDishAddons(item).length > 0)) && (
                     <div className="flex flex-wrap gap-1.5 mt-1">
                       {getDishSizes(item).length > 0 && (
@@ -1211,6 +1229,28 @@ const MenuManagementPage = () => {
                   </label>
                 </div>
               )}
+              <div className="flex items-center justify-between bg-white/5 border border-white/10 p-3 rounded-xl">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-base leading-none" aria-hidden="true">🌶️</span>
+                  <div>
+                    <p className="text-sm font-bold text-gray-100">Spicy Dish</p>
+                    <p className="text-[11px] text-gray-400">Shows a red chili mark on menu &amp; POS</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, is_spicy: prev.is_spicy ? 0 : 1 }))}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all cursor-pointer ${
+                    formData.is_spicy ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.45)]' : 'bg-white/10'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                      formData.is_spicy ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
               <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
                 <div><label className={labelCls}>Store Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
                 <div>
