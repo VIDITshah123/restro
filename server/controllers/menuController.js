@@ -183,27 +183,56 @@ const toggleAvailability = (req, res) => {
 
 const bulkImportMenu = (req, res) => {
   const { items } = req.body;
+  if (!Array.isArray(items)) {
+    return res.status(400).json({ success: false, message: 'items array is required' });
+  }
   const pureVeg = isPureVeg(db);
   const maxMenuItems = getLicenseConfig(db).limits.maxMenuItems;
   let remainingSlots = maxMenuItems !== null
     ? Math.max(0, maxMenuItems - (getUsageCounts(db).menuItems || 0))
     : Infinity;
-  const insertItem = db.prepare(`
-    INSERT INTO menu_items (name, description, price, cost_price, category, is_veg, tags, is_available)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-  `);
-  const checkItem = db.prepare(`SELECT id FROM menu_items WHERE name COLLATE NOCASE = ? AND is_hidden = 0`);
-  const insertVariant = db.prepare(`INSERT INTO menu_item_variants (menu_item_id, name, price, cost_price) VALUES (?, ?, ?, ?)`);
-  const checkVariant = db.prepare(`SELECT id FROM menu_item_variants WHERE menu_item_id = ? AND name COLLATE NOCASE = ?`);
 
-  const results = { imported: 0, skipped: 0, errors: [] };
+  const insertItem = db.prepare(`
+    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, is_veg, tags, is_available)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateItem = db.prepare(`
+    UPDATE menu_items
+    SET description = ?, price = ?, cost_price = ?, swiggy_price = ?, zomato_price = ?,
+        category = ?, is_veg = ?, tags = ?, is_available = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `);
+  const checkItem = db.prepare(`
+    SELECT id, cost_price, swiggy_price, zomato_price, is_available
+    FROM menu_items
+    WHERE name COLLATE NOCASE = ? AND is_hidden = 0
+  `);
+
+  const insertVariant = db.prepare(`
+    INSERT INTO menu_item_variants (menu_item_id, name, variant_type, price, swiggy_price, zomato_price, cost_price)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateVariant = db.prepare(`
+    UPDATE menu_item_variants
+    SET variant_type = ?, price = ?, swiggy_price = ?, zomato_price = ?, cost_price = ?
+    WHERE id = ?
+  `);
+  const checkVariant = db.prepare(`
+    SELECT id FROM menu_item_variants
+    WHERE menu_item_id = ? AND name COLLATE NOCASE = ? AND COALESCE(variant_type, 'addon') = ?
+  `);
+
+  const results = { imported: 0, updated: 0, skipped: 0, errors: [] };
 
   db.transaction(() => {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       try {
-        if (!item.name || item.price === undefined || !item.category) {
-          results.errors.push(`Row ${i+2}: Missing required fields (Name, Price, Category)`);
+        const cleanName = String(item.name || '').trim();
+        const cleanCategory = String(item.category || '').trim();
+        const parsedPrice = parseFloat(item.price);
+        if (!cleanName || !Number.isFinite(parsedPrice) || !cleanCategory) {
+          results.errors.push(`Row ${i + 2}: Missing required fields (Name, StorePrice, Category)`);
           continue;
         }
 
@@ -212,31 +241,63 @@ const bulkImportMenu = (req, res) => {
         const isExplicitNonVeg =
           normalizedVegStr === '0' ||
           normalizedVegStr === 'false' ||
+          normalizedVegStr === 'no' ||
           normalizedVegStr === 'non-veg' ||
           normalizedVegStr === 'nonveg';
 
         if (pureVeg && isExplicitNonVeg) {
-          results.errors.push(`Row ${i+2} (${item.name}): Non-veg items cannot be imported while Pure Veg mode is enabled.`);
+          results.errors.push(`Row ${i + 2} (${cleanName}): Non-veg items cannot be imported while Pure Veg mode is enabled.`);
           continue;
         }
 
         const effectiveIsVeg = pureVeg ? 1 : (normalizedVegStr !== '' ? (isExplicitNonVeg ? 0 : 1) : 1);
 
-        const existing = checkItem.get(item.name);
+        const rawAvail = item.is_available;
+        const availStr = rawAvail !== undefined && rawAvail !== null ? String(rawAvail).trim().toLowerCase() : '';
+        const effectiveAvail = availStr === ''
+          ? null
+          : ((availStr === '0' || availStr === 'false' || availStr === 'no') ? 0 : 1);
+
+        const parsedCost = item.cost_price !== undefined && item.cost_price !== '' && Number.isFinite(Number(item.cost_price))
+          ? Math.max(0, parseFloat(item.cost_price))
+          : null;
+        const nextSwiggy = item.swiggy_price !== undefined ? parseOptionalPrice(item.swiggy_price) : undefined;
+        const nextZomato = item.zomato_price !== undefined ? parseOptionalPrice(item.zomato_price) : undefined;
+        const serializedTags = typeof item.tags === 'string' ? item.tags : JSON.stringify(item.tags || []);
+
+        const existing = checkItem.get(cleanName);
         let itemId;
         if (existing) {
           itemId = existing.id;
-          results.skipped++;
+          updateItem.run(
+            item.description !== undefined ? String(item.description || '') : '',
+            parsedPrice,
+            parsedCost !== null ? parsedCost : (existing.cost_price || 0),
+            nextSwiggy !== undefined ? nextSwiggy : (existing.swiggy_price ?? null),
+            nextZomato !== undefined ? nextZomato : (existing.zomato_price ?? null),
+            cleanCategory,
+            effectiveIsVeg,
+            serializedTags,
+            effectiveAvail !== null ? effectiveAvail : (existing.is_available ?? 1),
+            itemId
+          );
+          results.updated++;
         } else {
           if (remainingSlots <= 0) {
-            results.errors.push(`Row ${i+2} (${item.name}): Menu item quota limit (${maxMenuItems}) reached. Contact Super Admin.`);
+            results.errors.push(`Row ${i + 2} (${cleanName}): Menu item quota limit (${maxMenuItems}) reached. Contact Super Admin.`);
             continue;
           }
           const info = insertItem.run(
-            item.name, item.description || '', parseFloat(item.price), 
-            parseFloat(item.cost_price) || 0, item.category, 
-            effectiveIsVeg, 
-            item.tags || '[]'
+            cleanName,
+            String(item.description || ''),
+            parsedPrice,
+            parsedCost !== null ? parsedCost : 0,
+            nextSwiggy !== undefined ? nextSwiggy : null,
+            nextZomato !== undefined ? nextZomato : null,
+            cleanCategory,
+            effectiveIsVeg,
+            serializedTags,
+            effectiveAvail !== null ? effectiveAvail : 1
           );
           itemId = info.lastInsertRowid;
           results.imported++;
@@ -245,20 +306,30 @@ const bulkImportMenu = (req, res) => {
 
         if (item.variants && Array.isArray(item.variants)) {
           for (const v of item.variants) {
-            if (!v.name || v.price === undefined) continue;
-            const existingVar = checkVariant.get(itemId, v.name);
-            if (!existingVar) {
-              insertVariant.run(itemId, v.name, parseFloat(v.price), parseFloat(v.cost_price || 0));
+            const vName = String(v.name || '').trim();
+            const vPrice = parseFloat(v.price);
+            if (!vName || !Number.isFinite(vPrice)) continue;
+            const vType = v.variant_type === 'size' ? 'size' : 'addon';
+            const vSwiggy = parseOptionalPrice(v.swiggy_price);
+            const vZomato = parseOptionalPrice(v.zomato_price);
+            const vCost = Math.max(0, parseFloat(v.cost_price) || 0);
+
+            const existingVar = checkVariant.get(itemId, vName, vType);
+            if (existingVar) {
+              updateVariant.run(vType, vPrice, vSwiggy, vZomato, vCost, existingVar.id);
+            } else {
+              insertVariant.run(itemId, vName, vType, vPrice, vSwiggy, vZomato, vCost);
             }
           }
         }
       } catch (err) {
-        results.errors.push(`Row ${i+2} (${item.name || 'Unknown'}): ${err.message}`);
+        results.errors.push(`Row ${i + 2} (${item.name || 'Unknown'}): ${err.message}`);
       }
     }
   })();
 
   emitCostStatus(req);
+  if (req.io) req.io.of('/customer').emit('menu:updated', { bulk: true });
   res.json({ success: true, data: results, costPriceStatus: getCostPriceStatus(db) });
 };
 

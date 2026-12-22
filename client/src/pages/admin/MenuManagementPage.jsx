@@ -4,7 +4,12 @@ import api from '../../api';
 import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle, Palette, Eye, EyeOff, Truck, Ruler } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { MENU_THEME_LIST, getMenuTheme } from '../../utils/menuThemes';
-import { getDishSizes, getDishAddons } from '../../utils/menuCustomization';
+import {
+  getDishSizes,
+  getDishAddons,
+  serializeVariantsForSheet,
+  parseVariantsFromSheet
+} from '../../utils/menuCustomization';
 
 const MenuManagementPage = () => {
   const outletContext = useOutletContext() || {};
@@ -445,20 +450,105 @@ const MenuManagementPage = () => {
     }
   };
 
+  const buildWorkbookGuideSheet = () => {
+    return XLSX.utils.aoa_to_sheet([
+      ['Column', 'Required', 'Format / Example & Notes'],
+      ['Name', 'Yes', 'Dish name. Re-importing an existing dish name updates its prices, details, sizes & add-ons.'],
+      ['Category', 'Yes', 'e.g. Pizza, Starters, Beverages'],
+      ['StorePrice', 'Yes', 'Dine-in / Takeaway selling price in Rs (e.g. 199). Legacy "Price" column is also supported.'],
+      ['SwiggyPrice', 'No', 'Optional Swiggy menu price (e.g. 249). Leave blank to auto-use StorePrice.'],
+      ['ZomatoPrice', 'No', 'Optional Zomato menu price (e.g. 249). Leave blank to auto-use StorePrice.'],
+      ['CostPrice', 'No', 'Dish cost price for profit reports (e.g. 85). Optional.'],
+      ...(pureVeg ? [] : [['IsVeg', 'No', 'Veg or Non-Veg (also accepts Yes/No or 1/0). Defaults to Veg.']]),
+      ['Available', 'No', 'Yes or No (also accepts 1/0). Defaults to Yes.'],
+      ['Description', 'No', 'Short menu description shown under the dish name.'],
+      ['Tags', 'No', 'Comma-separated highlights, e.g. Bestseller, Cheesy'],
+      ['Sizes', 'No', 'Pipe-separated sizes: Name:StorePrice[:SwiggyPrice[:ZomatoPrice[:CostPrice]]]. Example: 8 inch:199:249:249:80 | 10 inch:299:369:369:120'],
+      ['AddOns', 'No', 'Pipe-separated extras: Name:StorePrice[:SwiggyPrice[:ZomatoPrice[:CostPrice]]]. Example: Extra Cheese:60:75:75:20 | Olives:40']
+    ]);
+  };
+
+  const buildMenuWorksheet = (rows) => {
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 24 },
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 11 },
+      ...(pureVeg ? [] : [{ wch: 10 }]),
+      { wch: 10 },
+      { wch: 30 },
+      { wch: 22 },
+      { wch: 44 },
+      { wch: 38 }
+    ];
+    return ws;
+  };
+
   const downloadFormat = () => {
-    const wsData = pureVeg
-      ? [
-          ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'Tags', 'Variants'],
-          ['Margherita Pizza', 'Classic cheese pizza', 299, 100, 'Pizza', 'Bestseller, Cheesy', 'Extra Cheese:50:20|Olives:30:10']
-        ]
-      : [
-          ['Name', 'Description', 'Price', 'CostPrice', 'Category', 'IsVeg', 'Tags', 'Variants'],
-          ['Margherita Pizza', 'Classic cheese pizza', 299, 100, 'Pizza', 1, 'Bestseller, Cheesy', 'Extra Cheese:50:20|Olives:30:10']
-        ];
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
+    const headers = pureVeg
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+
+    const sampleRow1 = pureVeg
+      ? ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10']
+      : ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Veg', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10'];
+
+    const sampleRow2 = pureVeg
+      ? ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30']
+      : ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Veg', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30'];
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "MenuFormat");
-    XLSX.writeFile(wb, "Menu_Import_Format.xlsx");
+    XLSX.utils.book_append_sheet(wb, buildMenuWorksheet([headers, sampleRow1, sampleRow2]), 'Menu');
+    XLSX.utils.book_append_sheet(wb, buildWorkbookGuideSheet(), 'Guide');
+    XLSX.writeFile(wb, 'Menu_Import_Template.xlsx');
+  };
+
+  const exportMenuExcel = () => {
+    const visibleItems = menu.filter(item => !pureVeg || item.is_veg !== 0);
+    if (visibleItems.length === 0) {
+      return alert('No menu items available to export.');
+    }
+
+    const headers = pureVeg
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+
+    const rows = visibleItems.map(item => {
+      let tagsArr = [];
+      try {
+        tagsArr = item.tags ? (typeof item.tags === 'string' ? JSON.parse(item.tags) : item.tags) : [];
+      } catch {
+        tagsArr = [];
+      }
+      const sizesStr = serializeVariantsForSheet(getDishSizes(item));
+      const addonsStr = serializeVariantsForSheet(getDishAddons(item));
+      const baseCols = [
+        item.name,
+        item.category,
+        Number(item.price) || 0,
+        item.swiggy_price !== null && item.swiggy_price !== undefined ? Number(item.swiggy_price) : '',
+        item.zomato_price !== null && item.zomato_price !== undefined ? Number(item.zomato_price) : '',
+        Number(item.cost_price) > 0 ? Number(item.cost_price) : '',
+      ];
+      const vegCol = pureVeg ? [] : [item.is_veg === 0 ? 'Non-Veg' : 'Veg'];
+      const tailCols = [
+        item.is_available ? 'Yes' : 'No',
+        item.description || '',
+        Array.isArray(tagsArr) ? tagsArr.join(', ') : '',
+        sizesStr,
+        addonsStr
+      ];
+      return [...baseCols, ...vegCol, ...tailCols];
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, buildMenuWorksheet([headers, ...rows]), 'Menu');
+    XLSX.utils.book_append_sheet(wb, buildWorkbookGuideSheet(), 'Guide');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `Menu_Export_${dateStamp}.xlsx`);
   };
 
   const handleFileUpload = async (e) => {
@@ -478,54 +568,68 @@ const MenuManagementPage = () => {
           return alert('File is empty');
         }
 
-        const expectedKeys = pureVeg
-          ? ['Name', 'Description', 'Price', 'Category', 'Tags', 'Variants']
-          : ['Name', 'Description', 'Price', 'Category', 'IsVeg', 'Tags', 'Variants'];
-        const actualKeys = Object.keys(data[0]);
-        
-        const hasAllKeys = expectedKeys.every(k => actualKeys.includes(k));
-        if (!hasAllKeys) {
-          return alert(`Invalid format! Please use the downloaded format.\nMissing columns: ${expectedKeys.filter(k => !actualKeys.includes(k)).join(', ')}`);
+        const actualKeys = Object.keys(data[0]).map(k => k.trim());
+        const hasName = actualKeys.includes('Name');
+        const hasCategory = actualKeys.includes('Category');
+        const hasPrice = actualKeys.includes('StorePrice') || actualKeys.includes('Price');
+
+        if (!hasName || !hasCategory || !hasPrice) {
+          return alert(
+            'Invalid format! Required columns missing: Name, Category, StorePrice (or Price).\nPlease download the updated Format template or Export your menu first.'
+          );
         }
 
-        const itemsToImport = data.map(row => {
-          let parsedVariants = [];
-          if (row.Variants && typeof row.Variants === 'string') {
-            parsedVariants = row.Variants.split('|').map(v => {
-              const parts = v.split(':');
-              const name = parts[0]?.trim();
-              const price = parseFloat(parts[1]);
-              const cost_price = parts[2] ? parseFloat(parts[2]) : 0;
-              return { name, price, cost_price };
-            }).filter(v => v.name && !isNaN(v.price));
+        const hasSwiggyCol = actualKeys.includes('SwiggyPrice');
+        const hasZomatoCol = actualKeys.includes('ZomatoPrice');
+
+        const itemsToImport = data.map(rawRow => {
+          const row = {};
+          for (const [k, v] of Object.entries(rawRow)) {
+            row[k.trim()] = v;
           }
 
-          return {
-            name: row.Name,
-            description: row.Description,
-            price: row.Price,
+          const sizeList = parseVariantsFromSheet(String(row.Sizes || ''), 'size', false);
+          const addonList = parseVariantsFromSheet(String(row.AddOns || ''), 'addon', false);
+          const legacyVariants = parseVariantsFromSheet(String(row.Variants || ''), 'addon', true);
+
+          const payloadItem = {
+            name: String(row.Name || '').trim(),
+            description: row.Description !== undefined ? String(row.Description) : '',
+            price: row.StorePrice !== undefined && row.StorePrice !== '' ? row.StorePrice : row.Price,
             cost_price: row.CostPrice,
-            category: row.Category,
+            category: String(row.Category || '').trim(),
             is_veg: pureVeg && (row.IsVeg === undefined || row.IsVeg === '') ? 1 : row.IsVeg,
             tags: row.Tags ? JSON.stringify(row.Tags.toString().split(',').map(t => t.trim()).filter(Boolean)) : '[]',
-            variants: parsedVariants
+            variants: [...sizeList, ...addonList, ...legacyVariants]
           };
+
+          if (hasSwiggyCol) {
+            payloadItem.swiggy_price = row.SwiggyPrice === '' ? null : row.SwiggyPrice;
+          }
+          if (hasZomatoCol) {
+            payloadItem.zomato_price = row.ZomatoPrice === '' ? null : row.ZomatoPrice;
+          }
+          if (actualKeys.includes('Available')) {
+            payloadItem.is_available = row.Available;
+          }
+
+          return payloadItem;
         });
 
         const res = await api.post('/menu/bulk', { items: itemsToImport });
-        const { imported, skipped, errors } = res.data.data;
+        const { imported = 0, updated = 0, skipped = 0, errors = [] } = res.data.data || {};
         
-        if (errors && errors.length > 0) {
-          alert(`Import completed with errors.\nImported: ${imported}\nSkipped (Duplicates): ${skipped}\n\nErrors:\n${errors.join('\n')}`);
+        if (errors.length > 0) {
+          alert(`Import completed with some errors.\nNew Imported: ${imported}\nUpdated Existing: ${updated}\nSkipped: ${skipped}\n\nErrors:\n${errors.join('\n')}`);
         } else {
-          alert(`Successfully imported ${imported} items. Skipped ${skipped} duplicates.`);
+          alert(`Menu synced cleanly!\nNew Imported: ${imported}\nUpdated Existing: ${updated}`);
         }
         
         fetchMenu();
         outletContext.refreshRestaurantSettings?.();
       } catch (err) {
         console.error(err);
-        alert('Failed to parse excel file');
+        alert('Failed to parse Excel/CSV file');
       }
     };
     reader.readAsBinaryString(file);
@@ -571,12 +675,15 @@ const MenuManagementPage = () => {
             {!pureVeg && <option>Type (Veg First)</option>}
             {!pureVeg && <option>Type (Non-Veg First)</option>}
           </select>
-          <button onClick={downloadFormat} className="flex items-center gap-2 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all">
+          <button onClick={downloadFormat} className="flex items-center gap-2 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Download updated Excel import template">
             <Download size={15} /> Format
+          </button>
+          <button onClick={exportMenuExcel} className="flex items-center gap-2 bg-sky-500/10 border border-sky-500/20 text-sky-300 hover:bg-sky-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Export current menu with Swiggy/Zomato prices, Sizes & Add-ons">
+            <Download size={15} /> Export
           </button>
           <div>
             <input type="file" accept=".xlsx,.xls,.csv" className="hidden" ref={excelInputRef} onChange={handleFileUpload} />
-            <button onClick={() => excelInputRef.current?.click()} className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all">
+            <button onClick={() => excelInputRef.current?.click()} className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Import new items or update existing menu from Excel/CSV">
               <FileSpreadsheet size={15} /> Import
             </button>
           </div>
