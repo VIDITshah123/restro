@@ -93,9 +93,19 @@ jobs:
         run: |
           rm -rf /tmp/netlify-dist
           cp -r client/dist /tmp/netlify-dist
-          npx --yes netlify-cli@latest deploy \
-            --prod \
-            --no-build \
-            --dir=/tmp/netlify-dist \
-            --site="${{ matrix.site_id }}" \
-            --message="CI deploy (${{ github.sha }})"
+          for attempt in 1 2 3; do
+            echo "Netlify deploy attempt $attempt for ${{ matrix.store_name }}..."
+            if npx --yes netlify-cli@latest deploy \
+              --prod \
+              --no-build \
+              --auth="$NETLIFY_AUTH_TOKEN" \
+              --dir=/tmp/netlify-dist \
+              --site="${{ matrix.site_id }}" \
+              --message="CI deploy (${{ github.sha }})"; then
+              exit 0
+            fi
+            echo "::warning::Netlify deploy attempt $attempt failed; retrying in 8s..."
+            sleep 8
+          done
+          echo "::error::Netlify deploy failed after 3 attempts."
+          exit 1
