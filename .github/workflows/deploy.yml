@@ -91,21 +91,25 @@ jobs:
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
-          rm -rf /tmp/netlify-dist
+          rm -rf /tmp/netlify-dist /tmp/netlify-site.zip
           cp -r client/dist /tmp/netlify-dist
+          (cd /tmp/netlify-dist && zip -qr /tmp/netlify-site.zip .)
+          TITLE_ENCODED=$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "CI deploy (${{ github.sha }})")
           for attempt in 1 2 3; do
-            echo "Netlify deploy attempt $attempt for ${{ matrix.store_name }}..."
-            if npx --yes netlify-cli@latest deploy \
-              --prod \
-              --no-build \
-              --auth="$NETLIFY_AUTH_TOKEN" \
-              --dir=/tmp/netlify-dist \
-              --site="${{ matrix.site_id }}" \
-              --message="CI deploy (${{ github.sha }})"; then
+            echo "Netlify ZIP deploy attempt $attempt for ${{ matrix.store_name }}..."
+            HTTP_CODE=$(curl -sS -o /tmp/netlify-resp.json -w "%{http_code}" -X POST \
+              -H "Authorization: Bearer $NETLIFY_AUTH_TOKEN" \
+              -H "Content-Type: application/zip" \
+              --data-binary @/tmp/netlify-site.zip \
+              "https://api.netlify.com/api/v1/sites/${{ matrix.site_id }}/deploys?title=${TITLE_ENCODED}" || echo "000")
+            echo "Netlify HTTP $HTTP_CODE"
+            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "201" ]; then
+              node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/netlify-resp.json","utf8")); console.log("Deployed:", d.id, d.state, d.ssl_url || d.url);'
               exit 0
             fi
-            echo "::warning::Netlify deploy attempt $attempt failed; retrying in 8s..."
-            sleep 8
+            cat /tmp/netlify-resp.json || true
+            echo ""
+            sleep 6
           done
-          echo "::error::Netlify deploy failed after 3 attempts."
+          echo "::error::Netlify deploy failed after 3 attempts (last HTTP $HTTP_CODE)."
           exit 1

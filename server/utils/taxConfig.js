@@ -119,7 +119,7 @@ const validateAndNormalizePresetOverrides = (rawObj) => {
 
 const getBillingConfig = (db) => {
   const rows = db.prepare(
-    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg', 'dietary_mode', 'menu_show_photos', 'menu_theme', 'menu_custom_themes', 'menu_hidden_presets', 'menu_preset_overrides', 'platform_commissions', 'store_closing_time', 'store_is_closed', 'business_cycle_started_at')"
+    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'google_review_url', 'gstin', 'pure_veg', 'dietary_mode', 'menu_show_photos', 'menu_theme', 'menu_custom_themes', 'menu_hidden_presets', 'menu_preset_overrides', 'platform_commissions', 'store_closing_time', 'store_is_closed', 'business_cycle_started_at')"
   ).all();
   const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
 
@@ -212,6 +212,7 @@ const getBillingConfig = (db) => {
     taxesEnabled,
     charges,
     restaurantName: map.restaurant_name || 'Yummy Bites',
+    googleReviewUrl: (map.google_review_url || '').trim(),
     gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1',
     pureVeg,
     dietaryMode,
