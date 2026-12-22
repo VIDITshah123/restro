@@ -88,6 +88,7 @@ const runMigrations = () => {
     ensureColumn('categories', 'station', "TEXT NOT NULL DEFAULT 'Main Kitchen'");
     ensureColumn('menu_items', 'station', "TEXT DEFAULT ''");
     ensureColumn('menu_items', 'is_spicy', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('menu_items', 'is_chef_special', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('kot', 'station', "TEXT NOT NULL DEFAULT 'Main Kitchen'");
 
     // Role-Based 4-Digit PIN Quick-Switch
@@ -112,6 +113,7 @@ const runMigrations = () => {
     ensureColumn('orders', 'platform_commission_rate', 'REAL DEFAULT 0');
     ensureColumn('orders', 'platform_commission_amount', 'REAL DEFAULT 0');
     ensureColumn('orders', 'platform_net_payout', 'REAL DEFAULT 0');
+    ensureColumn('orders', 'packaging_charge', 'REAL DEFAULT 0');
   } catch (err) {
     console.error('Column upgrade check error:', err);
   }

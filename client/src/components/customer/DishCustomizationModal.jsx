@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Minus, Plus, Ruler } from 'lucide-react';
+import { Minus, Plus, Ruler, ChefHat } from 'lucide-react';
 import {
   getDishSizes,
   getDishPreps,
@@ -75,6 +75,7 @@ const DishCustomizationModal = ({
       cost_price: totals.unitCost,
       is_veg: item.is_veg,
       is_spicy: item.is_spicy ? 1 : 0,
+      is_chef_special: item.is_chef_special ? 1 : 0,
       specialNotes,
       quantity: qty
     });
@@ -102,6 +103,11 @@ const DishCustomizationModal = ({
                 {Boolean(item.is_spicy) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-sans font-bold bg-red-500/15 border border-red-500/35 text-red-400">
                     🌶️ Spicy
+                  </span>
+                )}
+                {Boolean(item.is_chef_special) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-sans font-bold bg-amber-500/15 border border-amber-500/35 text-amber-400">
+                    <ChefHat size={13} /> Chef&apos;s Special
                   </span>
                 )}
               </h2>

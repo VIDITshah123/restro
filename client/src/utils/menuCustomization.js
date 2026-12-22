@@ -196,17 +196,15 @@ export const serializeVariantsForSheet = (variants = []) => {
       const name = String(v.name || '').trim();
       const price = Number(v.price) || 0;
       if (!name) return null;
-      const sw = v.swiggy_price !== null && v.swiggy_price !== undefined && v.swiggy_price !== '' ? Number(v.swiggy_price) : null;
-      const zo = v.zomato_price !== null && v.zomato_price !== undefined && v.zomato_price !== '' ? Number(v.zomato_price) : null;
       const co = Number(v.cost_price) > 0 ? Number(v.cost_price) : 0;
       const isDef = Number(v.is_default) === 1;
-      if (sw === null && zo === null && co === 0 && !isDef) {
+      if (co === 0 && !isDef) {
         return `${name}:${price}`;
       }
       if (!isDef) {
-        return `${name}:${price}:${sw ?? ''}:${zo ?? ''}:${co || ''}`;
+        return `${name}:${price}:${co}`;
       }
-      return `${name}:${price}:${sw ?? ''}:${zo ?? ''}:${co || ''}:Default`;
+      return `${name}:${price}:${co}:Default`;
     })
     .filter(Boolean)
     .join(' | ');
@@ -223,18 +221,28 @@ export const parseVariantsFromSheet = (rawValue, variantType = 'addon', isLegacy
       const price = rawPrice === undefined || rawPrice === '' ? (variantType === 'prep' ? 0 : NaN) : parseFloat(rawPrice);
       if (!name || !Number.isFinite(price)) return null;
 
-      if (isLegacyVariantsCol && parts.length <= 3) {
+      // Support clean 2..4 part format: Name:SellingPrice[:CostPrice[:Default]]
+      if (isLegacyVariantsCol || parts.length <= 4) {
+        const p2 = parts[2] !== undefined ? parts[2] : '';
+        const p3 = parts[3] !== undefined ? parts[3] : '';
+        const p2Low = p2.toLowerCase();
+        const p3Low = p3.toLowerCase();
+        const p2IsDef = variantType === 'prep' && ['default', 'yes', 'true'].includes(p2Low);
+        const p3IsDef = variantType === 'prep' && ['default', 'yes', '1', 'true'].includes(p3Low);
+        const cost_price = !p2IsDef && p2 !== '' && Number.isFinite(Number(p2)) ? Math.max(0, parseFloat(p2)) : 0;
+        const is_default = (p2IsDef || p3IsDef) ? 1 : 0;
         return {
           name,
           variant_type: variantType,
           price,
           swiggy_price: null,
           zomato_price: null,
-          cost_price: parts[2] ? (parseFloat(parts[2]) || 0) : 0,
-          is_default: 0
+          cost_price,
+          is_default
         };
       }
 
+      // Legacy 5..6 part format: Name:SellingPrice:Swiggy:Zomato:CostPrice[:Default]
       const swiggy_price = parts[2] !== undefined && parts[2] !== '' && Number.isFinite(Number(parts[2])) ? parseFloat(parts[2]) : null;
       const zomato_price = parts[3] !== undefined && parts[3] !== '' && Number.isFinite(Number(parts[3])) ? parseFloat(parts[3]) : null;
       const cost_price = parts[4] !== undefined && parts[4] !== '' && Number.isFinite(Number(parts[4])) ? Math.max(0, parseFloat(parts[4])) : 0;

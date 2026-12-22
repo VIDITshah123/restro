@@ -167,6 +167,9 @@ const createOrder = (req, res) => {
     isOnline = false,
     onlinePlatform = '',
     platformCommissionRate,
+    packagingCharge = 0,
+    taxAmount = 0,
+    taxRate = 0,
     customerName = '',
     customerPhone = '',
     customerAddress = '',
@@ -239,10 +242,11 @@ const createOrder = (req, res) => {
 
     const insertOrder = db.prepare(`
       INSERT INTO orders (
-        table_id, total_amount, subtotal_amount, order_number, order_type,
+        table_id, total_amount, subtotal_amount, packaging_charge, tax_amount, tax_breakdown,
+        order_number, order_type,
         is_online, online_platform, platform_commission_rate, platform_commission_amount, platform_net_payout,
         customer_name, customer_phone, customer_address, session_id, source, waiter_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertOrderItem = db.prepare(`
@@ -250,7 +254,18 @@ const createOrder = (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?)
     `);
 
-    const total_amount = parseFloat(items.reduce((sum, item) => sum + (item.price * item.quantity), 0).toFixed(2));
+    const items_subtotal = parseFloat(items.reduce((sum, item) => sum + ((parseFloat(item.price) || 0) * (parseInt(item.quantity, 10) || 1)), 0).toFixed(2));
+    const parsedPackaging = Math.max(0, parseFloat(packagingCharge) || 0);
+    const parsedTaxAmt = Math.max(0, parseFloat(taxAmount) || 0);
+    const parsedTaxRate = Math.max(0, parseFloat(taxRate) || 0);
+    const breakdownEntries = [];
+    if (parsedPackaging > 0) {
+      breakdownEntries.push({ name: 'Packaging Charge', rate: 0, amount: parseFloat(parsedPackaging.toFixed(2)) });
+    }
+    if (parsedTaxAmt > 0) {
+      breakdownEntries.push({ name: parsedTaxRate > 0 ? `Tax (${parsedTaxRate}%)` : 'Platform Tax', rate: parsedTaxRate, amount: parseFloat(parsedTaxAmt.toFixed(2)) });
+    }
+    const total_amount = parseFloat((items_subtotal + parsedPackaging + parsedTaxAmt).toFixed(2));
     let resolvedCommRate = 0;
     if (isOnline && onlinePlatform) {
       if (platformCommissionRate !== undefined && platformCommissionRate !== null && platformCommissionRate !== '') {
@@ -265,7 +280,7 @@ const createOrder = (req, res) => {
     const platformCommissionAmount = isOnline && resolvedCommRate > 0
       ? parseFloat(((total_amount * resolvedCommRate) / 100).toFixed(2))
       : 0;
-    const platformNetPayout = parseFloat((total_amount - platformCommissionAmount).toFixed(2));
+    const platformNetPayout = parseFloat(Math.max(0, total_amount - platformCommissionAmount).toFixed(2));
 
     let orderId;
     let createdKots = [];
@@ -273,7 +288,10 @@ const createOrder = (req, res) => {
       const orderInfo = insertOrder.run(
         effectiveTableId,
         total_amount,
-        total_amount,
+        items_subtotal,
+        parsedPackaging,
+        parsedTaxAmt,
+        JSON.stringify(breakdownEntries),
         orderNumber,
         orderType,
         isOnline ? 1 : 0,

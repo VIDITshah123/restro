@@ -126,6 +126,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
     'Uber Eats': 20
   });
   const [commissionRate, setCommissionRate] = useState(22);
+  const [packagingCharge, setPackagingCharge] = useState('');
+  const [onlineTaxRate, setOnlineTaxRate] = useState('');
+  const [onlineTaxAmount, setOnlineTaxAmount] = useState('');
 
   // Customer details
   const [customerName, setCustomerName] = useState('');
@@ -243,7 +246,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
     }
   }, [isOpen, defaultOrderType, preselectedTableId, fetchInitialData]);
 
-  const activePricingPlatform = !preselectedTableId && isOnline ? platformPreset : null;
+  const activePricingPlatform = null;
 
   useEffect(() => {
     if (!isOnline || preselectedTableId) return;
@@ -446,11 +449,30 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
     });
   };
 
+  const handleUpdateItemPrice = (cartKey, nextPriceRaw) => {
+    const parsed = nextPriceRaw === '' ? 0 : Math.max(0, parseFloat(nextPriceRaw) || 0);
+    setCart(prev => {
+      if (!prev[cartKey]) return prev;
+      return {
+        ...prev,
+        [cartKey]: { ...prev[cartKey], price: parsed }
+      };
+    });
+  };
+
   const cartList = Object.values(cart);
-  const cartTotal = cartList.reduce((sum, entry) => sum + (entry.price * entry.quantity), 0);
-  const effectiveCommissionRate = !preselectedTableId && isOnline ? Math.max(0, Math.min(100, Number(commissionRate) || 0)) : 0;
-  const estimatedCommissionAmt = parseFloat(((cartTotal * effectiveCommissionRate) / 100).toFixed(2));
-  const estimatedNetPayout = parseFloat(Math.max(0, cartTotal - estimatedCommissionAmt).toFixed(2));
+  const cartTotal = cartList.reduce((sum, entry) => sum + ((Number(entry.price) || 0) * entry.quantity), 0);
+  const isOnlineDispatch = !preselectedTableId && isOnline;
+  const parsedPackaging = isOnlineDispatch ? Math.max(0, parseFloat(packagingCharge) || 0) : 0;
+  const parsedTaxRate = isOnlineDispatch ? Math.max(0, parseFloat(onlineTaxRate) || 0) : 0;
+  const computedTaxFromRate = parsedTaxRate > 0 ? parseFloat((((cartTotal + parsedPackaging) * parsedTaxRate) / 100).toFixed(2)) : 0;
+  const parsedTaxAmount = isOnlineDispatch
+    ? (onlineTaxAmount !== '' ? Math.max(0, parseFloat(onlineTaxAmount) || 0) : computedTaxFromRate)
+    : 0;
+  const grossOrderTotal = parseFloat((cartTotal + parsedPackaging + parsedTaxAmount).toFixed(2));
+  const effectiveCommissionRate = isOnlineDispatch ? Math.max(0, Math.min(100, Number(commissionRate) || 0)) : 0;
+  const estimatedCommissionAmt = parseFloat(((grossOrderTotal * effectiveCommissionRate) / 100).toFixed(2));
+  const estimatedNetPayout = parseFloat(Math.max(0, grossOrderTotal - estimatedCommissionAmt).toFixed(2));
 
   // Submit order with printKot flag (Task 6)
   const handleOrderSubmission = async ({ printKot = false } = {}) => {
@@ -488,6 +510,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
         isOnline: preselectedTableId ? false : isOnline,
         onlinePlatform: finalPlatform,
         platformCommissionRate: preselectedTableId || !isOnline ? 0 : effectiveCommissionRate,
+        packagingCharge: parsedPackaging,
+        taxAmount: parsedTaxAmount,
+        taxRate: parsedTaxRate,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerAddress: customerAddress.trim(),
@@ -536,6 +561,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
         setCustomerAddress('');
         setIsOnline(false);
         setCustomPlatformNote('');
+        setPackagingCharge('');
+        setOnlineTaxRate('');
+        setOnlineTaxAmount('');
         if (onOrderPlaced) onOrderPlaced(res.data.data);
         onClose();
       }
@@ -748,6 +776,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                                 {item.name}
                                 {Boolean(item.is_spicy) && (
                                   <span className="ml-1.5 inline-block align-middle text-xs" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                                )}
+                                {Boolean(item.is_chef_special) && (
+                                  <ChefHat size={13} className="ml-1.5 inline-block align-middle text-amber-400" title="Chef's Special" aria-label="Chef's Special" />
                                 )}
                               </h4>
                             </div>
@@ -1034,11 +1065,72 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                             />
                           </div>
                         </div>
-                        {cartTotal > 0 && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
+                            <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Packaging ₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              placeholder="0"
+                              value={packagingCharge}
+                              onChange={e => setPackagingCharge(e.target.value)}
+                              className="w-full bg-transparent text-xs font-bold text-amber-300 outline-none text-right"
+                            />
+                          </div>
+                          <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
+                            <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Tax %</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              placeholder="0"
+                              value={onlineTaxRate}
+                              onChange={e => {
+                                setOnlineTaxRate(e.target.value);
+                                setOnlineTaxAmount('');
+                              }}
+                              className="w-full bg-transparent text-xs font-bold text-amber-300 outline-none text-right"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
+                          <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Or Exact Tax Amount ₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder={computedTaxFromRate > 0 ? `${computedTaxFromRate.toFixed(2)} (from ${parsedTaxRate}%)` : '0'}
+                            value={onlineTaxAmount}
+                            onChange={e => {
+                              setOnlineTaxAmount(e.target.value);
+                              if (e.target.value !== '') setOnlineTaxRate('');
+                            }}
+                            className="w-full bg-transparent text-xs font-bold text-amber-300 outline-none text-right"
+                          />
+                        </div>
+                        {grossOrderTotal > 0 && (
                           <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-2.5 text-[11px] space-y-1">
                             <div className="flex justify-between text-gray-300">
-                              <span>{platformPreset} Customer Bill</span>
+                              <span>Items Subtotal</span>
                               <span className="font-mono font-bold">₹{cartTotal.toFixed(2)}</span>
+                            </div>
+                            {parsedPackaging > 0 && (
+                              <div className="flex justify-between text-gray-300">
+                                <span>Packaging Charges</span>
+                                <span className="font-mono font-bold">+₹{parsedPackaging.toFixed(2)}</span>
+                              </div>
+                            )}
+                            {parsedTaxAmount > 0 && (
+                              <div className="flex justify-between text-gray-300">
+                                <span>Taxes{parsedTaxRate > 0 ? ` (${parsedTaxRate}%)` : ''}</span>
+                                <span className="font-mono font-bold">+₹{parsedTaxAmount.toFixed(2)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between text-blue-200 font-bold pt-1 border-t border-blue-500/15">
+                              <span>{platformPreset} Customer Bill</span>
+                              <span className="font-mono font-bold">₹{grossOrderTotal.toFixed(2)}</span>
                             </div>
                             <div className="flex justify-between text-rose-300">
                               <span>Platform Commission ({effectiveCommissionRate}%)</span>
@@ -1155,8 +1247,19 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                                     <Plus size={11} />
                                   </button>
                                 </div>
+                                <div className="flex items-center bg-[#1f1f1f] border border-white/10 rounded-lg px-1.5 py-0.5 gap-0.5" title="Edit unit price for this order">
+                                  <span className="text-[10px] text-gray-400">₹</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={entry.price}
+                                    onChange={e => handleUpdateItemPrice(entry.key, e.target.value)}
+                                    className="w-12 bg-transparent text-xs font-mono font-bold text-amber-300 outline-none text-right"
+                                  />
+                                </div>
                                 <span className="text-xs font-mono font-bold text-gray-200 w-14 text-right">
-                                  ₹{entry.price * entry.quantity}
+                                  ₹{(entry.price * entry.quantity).toFixed(0)}
                                 </span>
                               </div>
                             </div>
@@ -1191,13 +1294,13 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                       <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold block">
                         {isOnline && !preselectedTableId ? `${platformPreset} Order Total` : 'Order Subtotal'}
                       </span>
-                      {isOnline && !preselectedTableId && cartTotal > 0 && (
+                      {isOnline && !preselectedTableId && grossOrderTotal > 0 && (
                         <span className="text-[10px] text-emerald-400 font-bold">
                           Net Payout after {effectiveCommissionRate}% comm: ₹{estimatedNetPayout.toFixed(2)}
                         </span>
                       )}
                     </div>
-                    <span className="text-xl sm:text-2xl font-black text-amber-500 font-mono">₹{cartTotal.toFixed(2)}</span>
+                    <span className="text-xl sm:text-2xl font-black text-amber-500 font-mono">₹{grossOrderTotal.toFixed(2)}</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
@@ -1271,6 +1374,11 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                           {Boolean(customizingItem.is_spicy) && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-red-500/15 border border-red-500/35 text-red-400">
                               🌶️ Spicy
+                            </span>
+                          )}
+                          {Boolean(customizingItem.is_chef_special) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                              <ChefHat size={11} /> Chef&apos;s Special
                             </span>
                           )}
                         </h3>

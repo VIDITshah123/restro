@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCartStore, useSessionStore, useOrderStore } from '../../store';
 import api from '../../api';
-import { ArrowLeft, Plus, Minus, Trash2, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Plus, Minus, Trash2, ShoppingBag, ChefHat } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
 import { getMenuTheme } from '../../utils/menuThemes';
@@ -210,6 +210,11 @@ const CartPage = () => {
                         🌶️ Spicy
                       </span>
                     )}
+                    {Boolean(item.is_chef_special) && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 border border-amber-500/35 text-amber-400" title="Chef's Special">
+                        <ChefHat size={11} /> Chef&apos;s Special
+                      </span>
+                    )}
                   </h3>
                   {item.specialNotes && (
                     <p className={`text-xs font-medium mt-1 leading-snug ${theme.cardMuted}`} style={s.cardMutedStyle}>📝 {item.specialNotes}</p>
@@ -254,6 +259,9 @@ const CartPage = () => {
                           {u.name}
                           {Boolean(u.is_spicy) && (
                             <span className="ml-1 inline-block align-middle text-xs" title="Spicy Dish" aria-label="Spicy Dish">🌶️</span>
+                          )}
+                          {Boolean(u.is_chef_special) && (
+                            <ChefHat size={12} className="ml-1 inline-block align-middle text-amber-500" title="Chef's Special" aria-label="Chef's Special" />
                           )}
                         </h4>
                         {!pureVeg && (
