@@ -8,10 +8,11 @@ import {
   Search, Check, Printer, AlertCircle, Sparkles, ChefHat, Leaf, Ruler, Store
 } from 'lucide-react';
 import {
-  PREP_CHOICES,
-  QUICK_KITCHEN_NOTES,
   getDishSizes,
+  getDishPreps,
+  getDefaultDishPrep,
   getDishAddons,
+  getDishTagOptions,
   getEffectiveUnitPrice,
   getDisplayBasePrice,
   computeCustomizedUnitTotals,
@@ -145,6 +146,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
   // Dish Customization Modal
   const [customizingItem, setCustomizingItem] = useState(null);
   const [customSize, setCustomSize] = useState(null);
+  const [customPrep, setCustomPrep] = useState(null);
   const [customPrepChoice, setCustomPrepChoice] = useState('Regular');
   const [customExtraTags, setCustomExtraTags] = useState([]);
   const [customNoMushroom, setCustomNoMushroom] = useState(false);
@@ -305,8 +307,10 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
   // Open customization modal
   const openCustomizer = (item, presetPrep = 'Regular') => {
     const sizes = getDishSizes(item);
+    const defaultPrep = getDefaultDishPrep(item);
     setCustomizingItem(item);
     setCustomSize(sizes.length > 0 ? sizes[0] : null);
+    setCustomPrep(defaultPrep);
     setCustomPrepChoice(presetPrep);
     setCustomExtraTags([]);
     setCustomNoMushroom(false);
@@ -318,16 +322,19 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
   // Add customized item to cart
   const confirmCustomization = () => {
     if (!customizingItem) return;
+    const { hasPrepOptions } = getDishTagOptions(customizingItem, pureVeg);
     const totals = computeCustomizedUnitTotals({
       item: customizingItem,
       selectedSize: customSize,
+      selectedPrep: customPrep,
       selectedAddons: customVariants,
       platform: activePricingPlatform
     });
 
     const composedCustomNote = formatCustomizationNotes({
       selectedSize: null, // kept structured in note builder below
-      prepChoice: customPrepChoice,
+      selectedPrep: customPrep,
+      prepChoice: hasPrepOptions ? customPrepChoice : 'Regular',
       selectedExtraTags: customExtraTags,
       noMushroom: customNoMushroom,
       selectedAddons: [],
@@ -335,11 +342,13 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
     });
 
     const sizeKey = customSize ? `sz${customSize.id}` : 'nosz';
+    const prepKey = customPrep ? `pr${customPrep.id}` : 'nopr';
     const addonIdKey = customVariants.map(v => v.id).sort().join('-');
-    const cartKey = `${customizingItem.id}_${sizeKey}_${addonIdKey}_${composedCustomNote}`;
+    const cartKey = `${customizingItem.id}_${sizeKey}_${prepKey}_${addonIdKey}_${composedCustomNote}`;
 
     const selectedVariantsForPrint = [
       ...(customSize ? [customSize] : []),
+      ...(customPrep ? [customPrep] : []),
       ...customVariants
     ];
 
@@ -352,9 +361,10 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
           key: cartKey,
           item: customizingItem,
           selectedSize: customSize,
+          selectedPrep: customPrep,
           selectedAddons: customVariants,
           selectedVariants: selectedVariantsForPrint,
-          prepChoice: customPrepChoice,
+          prepChoice: hasPrepOptions ? customPrepChoice : 'Regular',
           extraTags: customExtraTags,
           noMushroom: customNoMushroom,
           notes: composedCustomNote,
@@ -705,8 +715,10 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {filteredMenuItems.map(item => {
                     const sizes = getDishSizes(item);
+                    const preps = getDishPreps(item);
                     const addons = getDishAddons(item);
-                    const hasVariants = sizes.length > 0 || addons.length > 0;
+                    const { hasPrepOptions, hasJain } = getDishTagOptions(item, pureVeg);
+                    const hasVariants = sizes.length > 0 || preps.length > 0 || addons.length > 0;
                     const displayPrice = getDisplayBasePrice(item, activePricingPlatform);
                     const storePrice = getDisplayBasePrice(item, null);
                     const platformDiffers = activePricingPlatform && displayPrice !== storePrice;
@@ -768,7 +780,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                                   <div key={ce.key} className="text-[10px] text-amber-200 flex items-center justify-between gap-2">
                                     <span className="truncate">
                                       <strong className="text-rose-300 font-mono">{ce.quantity}×</strong>{' '}
-                                      {variantBits.length > 0 ? variantBits.join(' · ') : 'Regular'}
+                                      {variantBits.length > 0 ? variantBits.join(' · ') : (hasPrepOptions ? 'Regular' : 'Added')}
                                     </span>
                                     <span className="font-mono font-bold text-amber-400 shrink-0">₹{ce.price * ce.quantity}</span>
                                   </div>
@@ -783,6 +795,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                                   {v.name} ₹{getEffectiveUnitPrice(v, activePricingPlatform)}
                                 </span>
                               ))}
+                              {preps.map(v => {
+                                const pPrice = getEffectiveUnitPrice(v, activePricingPlatform);
+                                return (
+                                  <span key={v.id} className="text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 px-1.5 py-0.5 rounded font-medium">
+                                    {v.name}{pPrice > 0 ? ` +₹${pPrice}` : ''}{Number(v.is_default) === 1 ? ' ★' : ''}
+                                  </span>
+                                );
+                              })}
                               {addons.map(v => (
                                 <span key={v.id} className="text-[10px] bg-purple-500/10 text-purple-300 border border-purple-500/20 px-1.5 py-0.5 rounded">
                                   +{v.name} ₹{getEffectiveUnitPrice(v, activePricingPlatform)}
@@ -798,19 +818,21 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                               type="button"
                               onClick={() => openCustomizer(item, 'Regular')}
                               className="px-2 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
-                              title="Choose size, Jain / Half Jain, add-ons & notes"
+                              title={hasPrepOptions ? 'Choose size, prep, Jain / Half Jain, add-ons & notes' : 'Choose size, prep, add-ons & notes'}
                             >
                               <Sparkles size={11} className="text-amber-400" />
                               Customize
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openCustomizer(item, 'Jain')}
-                              className="px-2 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
-                              title="Customize as Jain"
-                            >
-                              Jain
-                            </button>
+                            {hasJain && (
+                              <button
+                                type="button"
+                                onClick={() => openCustomizer(item, 'Jain')}
+                                className="px-2 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                                title="Customize as Jain"
+                              >
+                                Jain
+                              </button>
+                            )}
                           </div>
                           <button
                             type="button"
@@ -1210,40 +1232,17 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
           <AnimatePresence>
             {customizingItem && (() => {
               const sizes = getDishSizes(customizingItem);
+              const preps = getDishPreps(customizingItem);
               const addons = getDishAddons(customizingItem);
-              let parsedTags = [];
-              try {
-                parsedTags = customizingItem.tags
-                  ? (typeof customizingItem.tags === 'string' ? JSON.parse(customizingItem.tags) : customizingItem.tags)
-                  : [];
-              } catch {
-                parsedTags = [];
-              }
-              const extraTags = (Array.isArray(parsedTags) ? parsedTags : []).filter(t => {
-                const low = String(t).trim().toLowerCase();
-                if (['regular', 'jain', 'half jain'].includes(low)) return false;
-                if (pureVeg && (low === 'non veg' || low === 'non-veg' || low === 'egg')) return false;
-                return true;
-              });
+              const { hasPrepOptions, prepChoices, extraTags } = getDishTagOptions(customizingItem, pureVeg);
               const hasMushroom = customizingItem.name?.toLowerCase().includes('mushroom') || customizingItem.description?.toLowerCase().includes('mushroom');
               const totals = computeCustomizedUnitTotals({
                 item: customizingItem,
                 selectedSize: customSize,
+                selectedPrep: customPrep,
                 selectedAddons: customVariants,
                 platform: activePricingPlatform
               });
-
-              const toggleQuickNote = (noteText) => {
-                const parts = customNotes
-                  .split(',')
-                  .map(s => s.trim())
-                  .filter(Boolean);
-                const exists = parts.some(p => p.toLowerCase() === noteText.toLowerCase());
-                const next = exists
-                  ? parts.filter(p => p.toLowerCase() !== noteText.toLowerCase())
-                  : [...parts, noteText];
-                setCustomNotes(next.join(', '));
-              };
 
               return (
               <motion.div
@@ -1319,61 +1318,95 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                       </div>
                     )}
 
-                    {/* Step 2: Prep Preference (Regular / Jain / Half Jain) */}
-                    <div>
-                      <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
-                        Preparation / Dietary Style
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        {PREP_CHOICES.map(choice => {
-                          const selected = customPrepChoice === choice;
-                          return (
-                            <button
-                              key={choice}
-                              type="button"
-                              onClick={() => setCustomPrepChoice(choice)}
-                              className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                                selected
-                                  ? choice === 'Regular'
-                                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                                    : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                                  : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
-                              }`}
-                            >
-                              {choice}
-                            </button>
-                          );
-                        })}
-                        {extraTags.map(tag => {
-                          const selected = customExtraTags.includes(tag);
-                          return (
-                            <button
-                              key={tag}
-                              type="button"
-                              onClick={() => setCustomExtraTags(prev => selected ? prev.filter(t => t !== tag) : [...prev, tag])}
-                              className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                                selected
-                                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                                  : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
-                              }`}
-                            >
-                              {tag}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {hasMushroom && (
-                        <label className="flex items-center gap-2 mt-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={customNoMushroom}
-                            onChange={e => setCustomNoMushroom(e.target.checked)}
-                            className="accent-amber-500"
-                          />
-                          <span className="text-xs font-semibold text-gray-300">Without Mushroom</span>
+                    {/* Step 2: Custom Preparation Preference (Crust / Roti Base / etc.) */}
+                    {preps.length > 0 && (
+                      <div>
+                        <label className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block mb-2">
+                          Preparation Preference
                         </label>
-                      )}
-                    </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {preps.map(pr => {
+                            const selected = customPrep?.id === pr.id;
+                            const prPrice = getEffectiveUnitPrice(pr, activePricingPlatform);
+                            return (
+                              <button
+                                key={pr.id}
+                                type="button"
+                                onClick={() => setCustomPrep(pr)}
+                                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                  selected
+                                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-sm'
+                                    : 'bg-[#1a1a1a] border-white/10 text-gray-300 hover:border-white/25'
+                                }`}
+                              >
+                                <div className="text-xs font-bold">{pr.name}</div>
+                                {prPrice > 0 && (
+                                  <div className="text-xs font-mono font-black text-amber-400 mt-0.5">+₹{prPrice}</div>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Step 2b: Dietary Style (only when Jain / Half Jain tag added) & Extra Tags */}
+                    {(hasPrepOptions || extraTags.length > 0 || hasMushroom) && (
+                      <div>
+                        <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
+                          {hasPrepOptions ? (preps.length > 0 ? 'Dietary Style' : 'Preparation / Dietary Style') : 'Item Preferences / Tags'}
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          {prepChoices.map(choice => {
+                            const selected = customPrepChoice === choice;
+                            return (
+                              <button
+                                key={choice}
+                                type="button"
+                                onClick={() => setCustomPrepChoice(choice)}
+                                className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                  selected
+                                    ? choice === 'Regular'
+                                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                      : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                    : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
+                                }`}
+                              >
+                                {choice}
+                              </button>
+                            );
+                          })}
+                          {extraTags.map(tag => {
+                            const selected = customExtraTags.includes(tag);
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => setCustomExtraTags(prev => selected ? prev.filter(t => t !== tag) : [...prev, tag])}
+                                className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                  selected
+                                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                    : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
+                                }`}
+                              >
+                                {tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {hasMushroom && (
+                          <label className="flex items-center gap-2 mt-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={customNoMushroom}
+                              onChange={e => setCustomNoMushroom(e.target.checked)}
+                              className="accent-amber-500"
+                            />
+                            <span className="text-xs font-semibold text-gray-300">Without Mushroom</span>
+                          </label>
+                        )}
+                      </div>
+                    )}
 
                     {/* Step 3: Add-ons */}
                     {addons.length > 0 && (
@@ -1410,33 +1443,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                       </div>
                     )}
 
-                    {/* Step 4: Quick Kitchen Notes & Custom Instructions */}
+                    {/* Step 4: Optional Custom Note */}
                     <div>
                       <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
-                        Special Note / Kitchen Instructions
+                        Special Note <span className="text-[10px] font-normal text-gray-600">(Optional)</span>
                       </label>
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {QUICK_KITCHEN_NOTES.map(qn => {
-                          const active = customNotes.toLowerCase().includes(qn.toLowerCase());
-                          return (
-                            <button
-                              key={qn}
-                              type="button"
-                              onClick={() => toggleQuickNote(qn)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
-                                  : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'
-                              }`}
-                            >
-                              {qn}
-                            </button>
-                          );
-                        })}
-                      </div>
                       <input
                         type="text"
-                        placeholder="Any other note (e.g. no coriander, butter on side)..."
+                        placeholder="Write any special kitchen note (optional)..."
                         value={customNotes}
                         onChange={e => setCustomNotes(e.target.value)}
                         className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-200 outline-none focus:border-amber-500/50"

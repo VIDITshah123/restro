@@ -7,7 +7,15 @@ const parseOptionalPlatformPrice = (val) => {
   return Number.isFinite(n) && n > 0 ? parseFloat(n.toFixed(2)) : null;
 };
 
-const normalizeVariantType = (val) => (String(val || '').trim().toLowerCase() === 'size' ? 'size' : 'addon');
+const normalizeVariantType = (val) => {
+  const low = String(val || '').trim().toLowerCase();
+  if (low === 'size') return 'size';
+  if (low === 'prep' || low === 'preparation' || low === 'base' || low === 'crust') return 'prep';
+  return 'addon';
+};
+
+const parseDefaultFlag = (val) =>
+  val === true || val === 1 || String(val) === '1' || String(val || '').trim().toLowerCase() === 'true' ? 1 : 0;
 
 // ── Get all variants for an item ──────────────────────────────────────────────
 const getVariants = (req, res) => {
@@ -15,7 +23,11 @@ const getVariants = (req, res) => {
   const variants = db.prepare(`
     SELECT * FROM menu_item_variants
     WHERE menu_item_id = ?
-    ORDER BY CASE WHEN COALESCE(variant_type, 'addon') = 'size' THEN 0 ELSE 1 END, price ASC, id ASC
+    ORDER BY
+      CASE COALESCE(variant_type, 'addon') WHEN 'size' THEN 0 WHEN 'prep' THEN 1 ELSE 2 END,
+      COALESCE(is_default, 0) DESC,
+      price ASC,
+      id ASC
   `).all(id);
   res.json({ success: true, data: variants });
 };
@@ -23,44 +35,82 @@ const getVariants = (req, res) => {
 // ── Create variant ────────────────────────────────────────────────────────────
 const createVariant = (req, res) => {
   const { id } = req.params; // menu_item_id
-  const { name, price, cost_price, variant_type, swiggy_price, zomato_price } = req.body;
-  if (!name || price === undefined || price === '') {
-    return res.status(400).json({ success: false, message: 'name and price required' });
-  }
+  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default } = req.body;
   const vType = normalizeVariantType(variant_type);
-  const info = db.prepare(
-    'INSERT INTO menu_item_variants (menu_item_id, name, price, cost_price, variant_type, swiggy_price, zomato_price) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(
-    id,
-    String(name).trim(),
-    parseFloat(price),
-    parseFloat(cost_price) || 0,
-    vType,
-    parseOptionalPlatformPrice(swiggy_price),
-    parseOptionalPlatformPrice(zomato_price)
-  );
+  if (!name || !String(name).trim() || (vType === 'size' && (price === undefined || price === ''))) {
+    return res.status(400).json({ success: false, message: vType === 'size' ? 'name and price required' : 'name required' });
+  }
+  const effectivePrice = (price === undefined || price === null || price === '') ? 0 : (parseFloat(price) || 0);
+  const effectiveCost = (cost_price === undefined || cost_price === null || cost_price === '') ? 0 : Math.max(0, parseFloat(cost_price) || 0);
+  const isDef = vType === 'prep' ? parseDefaultFlag(is_default) : 0;
+
+  let insertedId;
+  db.transaction(() => {
+    if (isDef === 1) {
+      db.prepare("UPDATE menu_item_variants SET is_default = 0 WHERE menu_item_id = ? AND COALESCE(variant_type, 'addon') = 'prep'").run(id);
+    }
+    const info = db.prepare(
+      'INSERT INTO menu_item_variants (menu_item_id, name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      id,
+      String(name).trim(),
+      effectivePrice,
+      effectiveCost,
+      vType,
+      parseOptionalPlatformPrice(swiggy_price),
+      parseOptionalPlatformPrice(zomato_price),
+      isDef
+    );
+    insertedId = info.lastInsertRowid;
+  })();
+
   if (req.io) {
     req.io.of('/customer').emit('menu:updated', { itemId: parseInt(id, 10) });
   }
-  res.json({ success: true, data: { id: info.lastInsertRowid } });
+  res.json({ success: true, data: { id: insertedId } });
 };
 
 // ── Update variant ────────────────────────────────────────────────────────────
 const updateVariant = (req, res) => {
-  const { variantId } = req.params;
-  const { name, price, cost_price, variant_type, swiggy_price, zomato_price } = req.body;
-  const vType = normalizeVariantType(variant_type);
-  db.prepare(
-    'UPDATE menu_item_variants SET name=?, price=?, cost_price=?, variant_type=?, swiggy_price=?, zomato_price=? WHERE id=?'
-  ).run(
-    String(name).trim(),
-    parseFloat(price),
-    parseFloat(cost_price) || 0,
-    vType,
-    parseOptionalPlatformPrice(swiggy_price),
-    parseOptionalPlatformPrice(zomato_price),
-    variantId
-  );
+  const { id, variantId } = req.params;
+  const existing = db.prepare('SELECT * FROM menu_item_variants WHERE id = ?').get(variantId);
+  if (!existing) {
+    return res.status(404).json({ success: false, message: 'Variant not found' });
+  }
+
+  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default } = req.body;
+  const vType = variant_type !== undefined ? normalizeVariantType(variant_type) : normalizeVariantType(existing.variant_type);
+  const nextName = name !== undefined ? String(name).trim() : existing.name;
+  const nextPrice = price !== undefined ? ((price === '' || price === null) ? 0 : (parseFloat(price) || 0)) : existing.price;
+  const nextCost = cost_price !== undefined ? ((cost_price === '' || cost_price === null) ? 0 : Math.max(0, parseFloat(cost_price) || 0)) : existing.cost_price;
+  const nextSwiggy = swiggy_price !== undefined ? parseOptionalPlatformPrice(swiggy_price) : existing.swiggy_price;
+  const nextZomato = zomato_price !== undefined ? parseOptionalPlatformPrice(zomato_price) : existing.zomato_price;
+  const nextDef = vType === 'prep'
+    ? (is_default !== undefined ? parseDefaultFlag(is_default) : (existing.is_default ? 1 : 0))
+    : 0;
+  const itemId = id || existing.menu_item_id;
+
+  db.transaction(() => {
+    if (nextDef === 1 && vType === 'prep') {
+      db.prepare("UPDATE menu_item_variants SET is_default = 0 WHERE menu_item_id = ? AND COALESCE(variant_type, 'addon') = 'prep'").run(itemId);
+    }
+    db.prepare(
+      'UPDATE menu_item_variants SET name=?, price=?, cost_price=?, variant_type=?, swiggy_price=?, zomato_price=?, is_default=? WHERE id=?'
+    ).run(
+      nextName,
+      nextPrice,
+      nextCost,
+      vType,
+      nextSwiggy,
+      nextZomato,
+      nextDef,
+      variantId
+    );
+  })();
+
+  if (req.io) {
+    req.io.of('/customer').emit('menu:updated', { itemId: parseInt(itemId, 10) });
+  }
   res.json({ success: true });
 };
 
@@ -79,7 +129,11 @@ const getMenuWithVariants = (req, res) => {
     : db.prepare('SELECT * FROM menu_items WHERE is_hidden = 0 ORDER BY category, name').all();
   const variants = db.prepare(`
     SELECT * FROM menu_item_variants
-    ORDER BY CASE WHEN COALESCE(variant_type, 'addon') = 'size' THEN 0 ELSE 1 END, price ASC, id ASC
+    ORDER BY
+      CASE COALESCE(variant_type, 'addon') WHEN 'size' THEN 0 WHEN 'prep' THEN 1 ELSE 2 END,
+      COALESCE(is_default, 0) DESC,
+      price ASC,
+      id ASC
   `).all();
 
   // Attach variants to their parent items

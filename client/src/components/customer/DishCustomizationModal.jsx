@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Minus, Plus, Ruler } from 'lucide-react';
 import {
-  PREP_CHOICES,
-  QUICK_KITCHEN_NOTES,
   getDishSizes,
+  getDishPreps,
+  getDefaultDishPrep,
   getDishAddons,
+  getDishTagOptions,
   computeCustomizedUnitTotals,
   formatCustomizationNotes
 } from '../../utils/menuCustomization';
@@ -18,6 +19,7 @@ const DishCustomizationModal = ({
   onConfirm
 }) => {
   const [selectedSize, setSelectedSize] = useState(null);
+  const [selectedPrep, setSelectedPrep] = useState(null);
   const [selectedAddons, setSelectedAddons] = useState([]);
   const [vegType, setVegType] = useState('Regular');
   const [selectedExtraTags, setSelectedExtraTags] = useState([]);
@@ -29,6 +31,7 @@ const DishCustomizationModal = ({
     if (!item) return;
     const sizes = getDishSizes(item);
     setSelectedSize(sizes.length > 0 ? sizes[0] : null);
+    setSelectedPrep(getDefaultDishPrep(item));
     setSelectedAddons([]);
     setVegType('Regular');
     setSelectedExtraTags([]);
@@ -41,42 +44,22 @@ const DishCustomizationModal = ({
 
   const s = theme?.styles || {};
   const sizes = getDishSizes(item);
+  const preps = getDishPreps(item);
   const addons = getDishAddons(item);
   const totals = computeCustomizedUnitTotals({
     item,
     selectedSize,
+    selectedPrep,
     selectedAddons
   });
 
-  let parsedTags = [];
-  try {
-    parsedTags = typeof item.tags === 'string' ? JSON.parse(item.tags) : (item.tags || []);
-  } catch {
-    parsedTags = [];
-  }
-  const extraTags = (Array.isArray(parsedTags) ? parsedTags : []).filter((t) => {
-    const low = String(t).trim().toLowerCase();
-    if (['regular', 'jain', 'half jain'].includes(low)) return false;
-    if (pureVeg && /non[-_\s]?veg|egg/i.test(low)) return false;
-    return true;
-  });
-
-  const toggleQuickNote = (qn) => {
-    const parts = (noteText || '')
-      .split(',')
-      .map(p => p.trim())
-      .filter(Boolean);
-    const exists = parts.some(p => p.toLowerCase() === qn.toLowerCase());
-    const next = exists
-      ? parts.filter(p => p.toLowerCase() !== qn.toLowerCase())
-      : [...parts, qn];
-    setNoteText(next.join(', '));
-  };
+  const { hasPrepOptions, prepChoices, extraTags } = getDishTagOptions(item, pureVeg);
 
   const handleConfirm = () => {
     const specialNotes = formatCustomizationNotes({
       selectedSize,
-      prepChoice: vegType,
+      selectedPrep,
+      prepChoice: hasPrepOptions ? vegType : 'Regular',
       selectedExtraTags,
       noMushroom,
       selectedAddons,
@@ -160,26 +143,60 @@ const DishCustomizationModal = ({
               </div>
             )}
 
-            <div>
-              <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Preparation Preference</h3>
-              <div className="grid grid-cols-3 gap-2">
-                {PREP_CHOICES.map((opt) => {
-                  const isSelected = vegType === opt;
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setVegType(opt)}
-                      className={`py-2.5 px-3 border rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${isSelected ? theme.modalSelected : theme.modalSurface}`}
-                      style={isSelected ? s.modalSelectedStyle : s.modalSurfaceStyle}
-                    >
-                      {opt}
-                    </button>
-                  );
-                })}
+            {preps.length > 0 && (
+              <div>
+                <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Preparation Preference</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {preps.map((pr) => {
+                    const isSelected = selectedPrep?.id === pr.id;
+                    const prepPrice = Number(pr.price) || 0;
+                    return (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        onClick={() => setSelectedPrep(pr)}
+                        className={`p-3 border rounded-xl text-left transition-all cursor-pointer ${isSelected ? theme.modalSelected : theme.modalSurface}`}
+                        style={isSelected ? s.modalSelectedStyle : s.modalSurfaceStyle}
+                      >
+                        <div className="text-xs sm:text-sm font-bold leading-snug">{pr.name}</div>
+                        {prepPrice > 0 && (
+                          <div className={`text-xs font-black mt-0.5 ${theme.priceText}`} style={s.priceStyle}>+₹{prepPrice}</div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              {extraTags.length > 0 && (
-                <div className="flex flex-wrap gap-2 mt-2.5">
+            )}
+
+            {hasPrepOptions && (
+              <div>
+                <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">
+                  {preps.length > 0 ? 'Dietary Style' : 'Preparation Preference'}
+                </h3>
+                <div className={`grid gap-2 ${prepChoices.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  {prepChoices.map((opt) => {
+                    const isSelected = vegType === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setVegType(opt)}
+                        className={`py-2.5 px-3 border rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${isSelected ? theme.modalSelected : theme.modalSurface}`}
+                        style={isSelected ? s.modalSelectedStyle : s.modalSurfaceStyle}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {extraTags.length > 0 && (
+              <div>
+                <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Preferences &amp; Tags</h3>
+                <div className="flex flex-wrap gap-2">
                   {extraTags.map((tag) => {
                     const active = selectedExtraTags.includes(tag);
                     return (
@@ -195,8 +212,8 @@ const DishCustomizationModal = ({
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {addons.length > 0 && (
               <div>
@@ -246,26 +263,10 @@ const DishCustomizationModal = ({
             )}
 
             <div>
-              <h3 className="font-serif font-bold tracking-wider mb-2 uppercase text-xs opacity-80">Special Instructions</h3>
-              <div className="flex flex-wrap gap-1.5 mb-2.5">
-                {QUICK_KITCHEN_NOTES.map((qn) => {
-                  const active = (noteText || '').toLowerCase().includes(qn.toLowerCase());
-                  return (
-                    <button
-                      key={qn}
-                      type="button"
-                      onClick={() => toggleQuickNote(qn)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-all ${active ? theme.modalSelected : theme.modalSurface}`}
-                      style={active ? s.modalSelectedStyle : s.modalSurfaceStyle}
-                    >
-                      {qn}
-                    </button>
-                  );
-                })}
-              </div>
+              <h3 className="font-serif font-bold tracking-wider mb-2 uppercase text-xs opacity-80">Special Note <span className="font-normal opacity-60">(Optional)</span></h3>
               <textarea
                 rows="2"
-                placeholder="Write any specific preferences here..."
+                placeholder="Write any specific note here..."
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 className={`w-full border rounded-xl p-3 text-sm focus:outline-none transition-all ${theme.inputBg}`}

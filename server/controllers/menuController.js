@@ -222,12 +222,12 @@ const bulkImportMenu = (req, res) => {
   `);
 
   const insertVariant = db.prepare(`
-    INSERT INTO menu_item_variants (menu_item_id, name, variant_type, price, swiggy_price, zomato_price, cost_price)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO menu_item_variants (menu_item_id, name, variant_type, price, swiggy_price, zomato_price, cost_price, is_default)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const updateVariant = db.prepare(`
     UPDATE menu_item_variants
-    SET variant_type = ?, price = ?, swiggy_price = ?, zomato_price = ?, cost_price = ?
+    SET variant_type = ?, price = ?, swiggy_price = ?, zomato_price = ?, cost_price = ?, is_default = ?
     WHERE id = ?
   `);
   const checkVariant = db.prepare(`
@@ -324,20 +324,30 @@ const bulkImportMenu = (req, res) => {
         }
 
         if (item.variants && Array.isArray(item.variants)) {
+          const hasDefaultPrep = item.variants.some(
+            (v) => String(v.variant_type || '').toLowerCase() === 'prep' && Number(v.is_default) === 1
+          );
+          if (hasDefaultPrep) {
+            db.prepare("UPDATE menu_item_variants SET is_default = 0 WHERE menu_item_id = ? AND COALESCE(variant_type, 'addon') = 'prep'").run(itemId);
+          }
           for (const v of item.variants) {
             const vName = String(v.name || '').trim();
-            const vPrice = parseFloat(v.price);
+            const rawType = String(v.variant_type || 'addon').trim().toLowerCase();
+            const vType = rawType === 'size' ? 'size' : (rawType === 'prep' ? 'prep' : 'addon');
+            const vPrice = (v.price === undefined || v.price === '' || v.price === null)
+              ? (vType === 'prep' ? 0 : NaN)
+              : parseFloat(v.price);
             if (!vName || !Number.isFinite(vPrice)) continue;
-            const vType = v.variant_type === 'size' ? 'size' : 'addon';
             const vSwiggy = parseOptionalPrice(v.swiggy_price);
             const vZomato = parseOptionalPrice(v.zomato_price);
             const vCost = Math.max(0, parseFloat(v.cost_price) || 0);
+            const vDef = vType === 'prep' && (v.is_default === 1 || v.is_default === true) ? 1 : 0;
 
             const existingVar = checkVariant.get(itemId, vName, vType);
             if (existingVar) {
-              updateVariant.run(vType, vPrice, vSwiggy, vZomato, vCost, existingVar.id);
+              updateVariant.run(vType, vPrice, vSwiggy, vZomato, vCost, vDef, existingVar.id);
             } else {
-              insertVariant.run(itemId, vName, vType, vPrice, vSwiggy, vZomato, vCost);
+              insertVariant.run(itemId, vName, vType, vPrice, vSwiggy, vZomato, vCost, vDef);
             }
           }
         }

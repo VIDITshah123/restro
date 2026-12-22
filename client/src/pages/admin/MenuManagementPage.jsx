@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { MENU_THEME_LIST, getMenuTheme, isLightColor, normalizeHex } from '../../utils/menuThemes';
 import {
   getDishSizes,
+  getDishPreps,
   getDishAddons,
   serializeVariantsForSheet,
   parseVariantsFromSheet
@@ -32,7 +33,8 @@ const MenuManagementPage = () => {
     price: '',
     swiggy_price: '',
     zomato_price: '',
-    cost_price: ''
+    cost_price: '',
+    is_default: false
   });
   const [isDesignModalOpen, setIsDesignModalOpen] = useState(false);
   const [menuShowPhotos, setMenuShowPhotos] = useState(true);
@@ -374,7 +376,8 @@ const MenuManagementPage = () => {
       price: '',
       swiggy_price: '',
       zomato_price: '',
-      cost_price: ''
+      cost_price: '',
+      is_default: false
     });
     const res = await api.get(`/menu/${item.id}/variants`);
     setVariants(res.data.data || []);
@@ -385,9 +388,11 @@ const MenuManagementPage = () => {
     try {
       await api.post(`/menu/${variantPanelItem.id}/variants`, {
         ...variantForm,
+        price: variantForm.price === '' ? (variantForm.variant_type === 'prep' ? 0 : '') : Number(variantForm.price),
         swiggy_price: variantForm.swiggy_price === '' ? null : Number(variantForm.swiggy_price),
         zomato_price: variantForm.zomato_price === '' ? null : Number(variantForm.zomato_price),
-        cost_price: variantForm.cost_price === '' ? 0 : Number(variantForm.cost_price)
+        cost_price: variantForm.cost_price === '' ? 0 : Number(variantForm.cost_price),
+        is_default: variantForm.variant_type === 'prep' ? Boolean(variantForm.is_default) : false
       });
       const res = await api.get(`/menu/${variantPanelItem.id}/variants`);
       setVariants(res.data.data || []);
@@ -397,11 +402,24 @@ const MenuManagementPage = () => {
         price: '',
         swiggy_price: '',
         zomato_price: '',
-        cost_price: ''
+        cost_price: '',
+        is_default: false
       }));
       fetchMenu();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adding size/add-on');
+      alert(err.response?.data?.message || 'Error adding variant');
+    }
+  };
+
+  const setDefaultPrepVariant = async (variantId) => {
+    if (!variantPanelItem) return;
+    try {
+      await api.put(`/menu/${variantPanelItem.id}/variants/${variantId}`, { is_default: true });
+      const res = await api.get(`/menu/${variantPanelItem.id}/variants`);
+      setVariants(res.data.data || []);
+      fetchMenu();
+    } catch (err) {
+      alert('Failed to update default preparation preference');
     }
   };
 
@@ -625,6 +643,7 @@ const MenuManagementPage = () => {
       ['Description', 'No', 'Short menu description shown under the dish name.'],
       ['Tags', 'No', 'Comma-separated highlights, e.g. Bestseller, Cheesy'],
       ['Sizes', 'No', 'Pipe-separated sizes: Name:StorePrice[:SwiggyPrice[:ZomatoPrice[:CostPrice]]]. Example: 8 inch:199:249:249:80 | 10 inch:299:369:369:120'],
+      ['PrepPreferences', 'No', 'Pipe-separated prep choices: Name[:ExtraPrice[:Swiggy[:Zomato[:Cost[:Default]]]]]. Leave price blank/0 for free. Example: Hand Tossed:0::::Default | Thin Crust:0 | Cheese Burst:80:95:95:25'],
       ['AddOns', 'No', 'Pipe-separated extras: Name:StorePrice[:SwiggyPrice[:ZomatoPrice[:CostPrice]]]. Example: Extra Cheese:60:75:75:20 | Olives:40']
     ]);
   };
@@ -644,6 +663,7 @@ const MenuManagementPage = () => {
       { wch: 30 },
       { wch: 22 },
       { wch: 44 },
+      { wch: 44 },
       { wch: 38 }
     ];
     return ws;
@@ -651,16 +671,16 @@ const MenuManagementPage = () => {
 
   const downloadFormat = () => {
     const headers = pureVeg
-      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
-      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns'];
 
     const sampleRow1 = pureVeg
-      ? ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10']
-      : ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Veg', 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10'];
+      ? ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Hand Tossed:0::::Default | Thin Crust:0 | Cheese Burst:80:95:95:25', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10']
+      : ['Margherita Pizza', 'Pizza', 199, 249, 249, 85, 'Veg', 'No', 'Yes', 'Classic cheese margherita pizza', 'Bestseller, Cheesy', '8 inch:199:249:249:80 | 10 inch:299:369:369:120 | 14 inch:449:529:529:180', 'Hand Tossed:0::::Default | Thin Crust:0 | Cheese Burst:80:95:95:25', 'Extra Cheese:60:75:75:20 | Jalapenos:40:50:50:10'];
 
     const sampleRow2 = pureVeg
-      ? ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30']
-      : ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Veg', 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', 'Peri Peri Dip:30'];
+      ? ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', '', 'Peri Peri Dip:30']
+      : ['Masala Fries', 'Starters', 120, 149, 149, 45, 'Veg', 'Yes', 'Yes', 'Crispy spiced French fries', 'Crispy', '', '', 'Peri Peri Dip:30'];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, buildMenuWorksheet([headers, sampleRow1, sampleRow2]), 'Menu');
@@ -675,8 +695,8 @@ const MenuManagementPage = () => {
     }
 
     const headers = pureVeg
-      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns']
-      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'AddOns'];
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns'];
 
     const rows = visibleItems.map(item => {
       let tagsArr = [];
@@ -686,6 +706,7 @@ const MenuManagementPage = () => {
         tagsArr = [];
       }
       const sizesStr = serializeVariantsForSheet(getDishSizes(item));
+      const prepsStr = serializeVariantsForSheet(getDishPreps(item));
       const addonsStr = serializeVariantsForSheet(getDishAddons(item));
       const baseCols = [
         item.name,
@@ -702,6 +723,7 @@ const MenuManagementPage = () => {
         item.description || '',
         Array.isArray(tagsArr) ? tagsArr.join(', ') : '',
         sizesStr,
+        prepsStr,
         addonsStr
       ];
       return [...baseCols, ...vegCol, ...tailCols];
@@ -752,6 +774,7 @@ const MenuManagementPage = () => {
           }
 
           const sizeList = parseVariantsFromSheet(String(row.Sizes || ''), 'size', false);
+          const prepList = parseVariantsFromSheet(String(row.PrepPreferences || ''), 'prep', false);
           const addonList = parseVariantsFromSheet(String(row.AddOns || ''), 'addon', false);
           const legacyVariants = parseVariantsFromSheet(String(row.Variants || ''), 'addon', true);
 
@@ -763,7 +786,7 @@ const MenuManagementPage = () => {
             category: String(row.Category || '').trim(),
             is_veg: pureVeg && (row.IsVeg === undefined || row.IsVeg === '') ? 1 : row.IsVeg,
             tags: row.Tags ? JSON.stringify(row.Tags.toString().split(',').map(t => t.trim()).filter(Boolean)) : '[]',
-            variants: [...sizeList, ...addonList, ...legacyVariants]
+            variants: [...sizeList, ...prepList, ...addonList, ...legacyVariants]
           };
 
           if (hasSwiggyCol) {
@@ -983,11 +1006,16 @@ const MenuManagementPage = () => {
                       </span>
                     )}
                   </div>
-                  {((getDishSizes(item).length > 0) || (getDishAddons(item).length > 0)) && (
+                  {((getDishSizes(item).length > 0) || (getDishPreps(item).length > 0) || (getDishAddons(item).length > 0)) && (
                     <div className="flex flex-wrap gap-1.5 mt-1">
                       {getDishSizes(item).length > 0 && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/20 text-sky-300 font-semibold">
                           {getDishSizes(item).length} size{getDishSizes(item).length !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {getDishPreps(item).length > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 font-semibold">
+                          {getDishPreps(item).length} prep
                         </span>
                       )}
                       {getDishAddons(item).length > 0 && (
@@ -1068,7 +1096,7 @@ const MenuManagementPage = () => {
           <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_40px_rgba(0,0,0,0.8)] w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="flex justify-between items-start px-6 py-5 border-b border-white/10">
               <div>
-                <h2 className="text-lg font-serif font-black text-gray-100">Sizes & Add-ons: {variantPanelItem.name}</h2>
+                <h2 className="text-lg font-serif font-black text-gray-100">Variants &amp; Preferences: {variantPanelItem.name}</h2>
                 <p className="text-xs text-amber-500/70 mt-1 uppercase tracking-widest">Store base price: ₹{variantPanelItem.price}</p>
               </div>
               <button onClick={() => setVariantPanelItem(null)} className="text-gray-600 hover:text-gray-300 bg-white/5 rounded-full p-1.5 transition-colors">
@@ -1108,12 +1136,68 @@ const MenuManagementPage = () => {
               </div>
 
               <div>
+                <h3 className="text-xs font-black uppercase tracking-widest text-emerald-300 mb-2">
+                  Preparation Preferences (Crust / Roti Base · Pick 1)
+                </h3>
+                {variants.filter(v => (v.variant_type || 'addon') === 'prep').length === 0 ? (
+                  <p className="text-gray-600 text-xs italic bg-white/[0.02] border border-white/5 rounded-xl px-3 py-2.5">
+                    No preparation preferences set (e.g. Thin Crust, Cheese Burst, Maida Roti, Whole Wheat Roti).
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {variants.filter(v => (v.variant_type || 'addon') === 'prep').map(v => {
+                      const isDef = Number(v.is_default) === 1;
+                      const extraPrice = Number(v.price) || 0;
+                      const extraCost = Number(v.cost_price) || 0;
+                      return (
+                        <div key={v.id} className={`flex items-center justify-between border rounded-xl px-4 py-2.5 ${isDef ? 'bg-emerald-500/10 border-emerald-500/35' : 'bg-white/5 border-white/10'}`}>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-sm text-gray-200">{v.name}</span>
+                              {isDef && (
+                                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                                  Default
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2 mt-0.5 text-[10px] text-gray-400 font-semibold">
+                              {extraCost > 0 && <span>Cost: ₹{extraCost}</span>}
+                              {Number(v.swiggy_price) > 0 && <span className="text-orange-300">Swiggy +₹{v.swiggy_price}</span>}
+                              {Number(v.zomato_price) > 0 && <span className="text-rose-300">Zomato +₹{v.zomato_price}</span>}
+                              {extraPrice <= 0 && extraCost <= 0 && <span className="text-emerald-400/80">Free option</span>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            {extraPrice > 0 ? (
+                              <span className="font-black text-amber-400 text-sm">+₹{extraPrice}</span>
+                            ) : (
+                              <span className="text-xs font-bold text-emerald-400">Free</span>
+                            )}
+                            {!isDef && (
+                              <button
+                                type="button"
+                                onClick={() => setDefaultPrepVariant(v.id)}
+                                className="text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                              >
+                                Set Default
+                              </button>
+                            )}
+                            <button type="button" onClick={() => deleteVariant(v.id)} className="text-red-400/70 hover:text-red-400 text-xs font-bold transition-colors">Remove</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div>
                 <h3 className="text-xs font-black uppercase tracking-widest text-purple-300 mb-2">Add-ons (Optional Extras · +₹)</h3>
-                {variants.filter(v => (v.variant_type || 'addon') !== 'size').length === 0 ? (
+                {variants.filter(v => { const t = v.variant_type || 'addon'; return t !== 'size' && t !== 'prep'; }).length === 0 ? (
                   <p className="text-gray-600 text-xs italic bg-white/[0.02] border border-white/5 rounded-xl px-3 py-2.5">No add-ons yet (e.g. Extra Cheese, Olives).</p>
                 ) : (
                   <div className="space-y-2">
-                    {variants.filter(v => (v.variant_type || 'addon') !== 'size').map(v => (
+                    {variants.filter(v => { const t = v.variant_type || 'addon'; return t !== 'size' && t !== 'prep'; }).map(v => (
                       <div key={v.id} className="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-2.5">
                         <div>
                           <span className="font-bold text-sm text-gray-200">{v.name}</span>
@@ -1135,39 +1219,47 @@ const MenuManagementPage = () => {
             </div>
 
             <form onSubmit={addVariant} className="border-t border-white/10 p-4 space-y-2.5 bg-[#121212]">
-              <div className="flex gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'size' }))}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'size' ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
+                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'size', is_default: false }))}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'size' ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
                 >
-                  Size (e.g. 8 inch, Medium)
+                  Size (e.g. 8")
                 </button>
                 <button
                   type="button"
-                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'addon' }))}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'addon' ? 'bg-purple-500/20 border-purple-400 text-purple-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
+                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'prep' }))}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'prep' ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
                 >
-                  Add-on (e.g. Extra Cheese)
+                  Prep (e.g. Crust/Base)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'addon', is_default: false }))}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'addon' ? 'bg-purple-500/20 border-purple-400 text-purple-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
+                >
+                  Add-on (+₹)
                 </button>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <input
                   required
                   type="text"
-                  placeholder={variantForm.variant_type === 'size' ? 'Size name (8 inch)' : 'Add-on name'}
+                  placeholder={variantForm.variant_type === 'size' ? 'Size name (8 inch)' : variantForm.variant_type === 'prep' ? 'Prep name (Thin Crust / Wheat Roti)' : 'Add-on name'}
                   value={variantForm.name}
                   onChange={e => setVariantForm({ ...variantForm, name: e.target.value })}
                   className="col-span-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600"
                 />
                 <input
-                  required
+                  required={variantForm.variant_type === 'size'}
                   type="number"
                   step="0.01"
-                  placeholder={variantForm.variant_type === 'size' ? 'Store ₹' : '+₹ Sell'}
+                  min="0"
+                  placeholder={variantForm.variant_type === 'size' ? 'Store ₹' : variantForm.variant_type === 'prep' ? '+₹ (0 = Free)' : '+₹ Sell'}
                   value={variantForm.price}
                   onChange={e => setVariantForm({ ...variantForm, price: e.target.value })}
-                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50"
+                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600"
                 />
                 <input
                   type="number"
@@ -1186,17 +1278,29 @@ const MenuManagementPage = () => {
                   className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-rose-200 outline-none focus:ring-1 focus:ring-rose-500/50 placeholder:text-gray-600"
                 />
               </div>
+              {variantForm.variant_type === 'prep' && (
+                <label className="flex items-center gap-2.5 bg-emerald-500/5 border border-emerald-500/20 rounded-xl px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(variantForm.is_default)}
+                    onChange={e => setVariantForm({ ...variantForm, is_default: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4"
+                  />
+                  <span className="text-xs font-bold text-emerald-300">Set as default preparation preference for this dish</span>
+                </label>
+              )}
               <div className="flex gap-2">
                 <input
                   type="number"
                   step="0.01"
+                  min="0"
                   placeholder="Cost price ₹ (Optional)"
                   value={variantForm.cost_price}
                   onChange={e => setVariantForm({ ...variantForm, cost_price: e.target.value })}
                   className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600"
                 />
                 <button type="submit" className="bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2 rounded-xl text-sm">
-                  + Add {variantForm.variant_type === 'size' ? 'Size' : 'Add-on'}
+                  + Add {variantForm.variant_type === 'size' ? 'Size' : variantForm.variant_type === 'prep' ? 'Prep' : 'Add-on'}
                 </button>
               </div>
             </form>
@@ -1436,7 +1540,8 @@ const MenuManagementPage = () => {
                     </span>
                   ))}
                 </div>
-                <input type="text" value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={handleAddTag} placeholder="Type tag + Enter (e.g. Jain, Vegan)" className={inputCls} />
+                <input type="text" value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={handleAddTag} placeholder="Type tag + Enter (e.g. Jain, Half Jain, Less Spicy)" className={inputCls} />
+                <p className="text-[11px] text-gray-500 mt-1.5">Only tags added here appear as customization options (add <span className="text-amber-400 font-semibold">Jain</span> / <span className="text-amber-400 font-semibold">Half Jain</span> to show Regular / Jain / Half Jain choices).</p>
               </div>
               <div className="flex justify-end gap-3 pt-4 border-t border-white/10">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="px-5 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 rounded-xl font-medium text-sm transition-all">Cancel</button>

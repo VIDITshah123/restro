@@ -8,7 +8,9 @@ import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
 import {
   getDishSizes,
+  getDishPreps,
   getDishAddons,
+  getDishTagOptions,
   getDisplayBasePrice
 } from '../../utils/menuCustomization';
 import { getMenuTheme } from '../../utils/menuThemes';
@@ -608,7 +610,9 @@ const MenuPage = () => {
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
                 {items.map((item) => {
                   const sizes = getDishSizes(item);
+                  const preps = getDishPreps(item);
                   const addons = getDishAddons(item);
+                  const { hasPrepOptions, prepChoices } = getDishTagOptions(item, pureVeg);
                   const displayPrice = getDisplayBasePrice(item);
                   const cartEntriesForItem = cartItems.filter(c => c.menuItemId === item.id);
                   const totalInCartQty = cartEntriesForItem.reduce((sum, c) => sum + (c.quantity || 1), 0);
@@ -676,7 +680,7 @@ const MenuPage = () => {
                               <div className="mt-2 space-y-0.5 rounded-lg px-2 py-1 bg-rose-500/10 border border-rose-500/25">
                                 {cartEntriesForItem.slice(0, 2).map((ce, cIdx) => (
                                   <p key={cIdx} className="text-[10px] font-bold text-rose-500 truncate">
-                                    {ce.quantity}× {ce.specialNotes || 'Regular'}
+                                    {ce.quantity}× {ce.specialNotes || (hasPrepOptions ? 'Regular' : 'Added')}
                                   </p>
                                 ))}
                                 {cartEntriesForItem.length > 2 && (
@@ -691,7 +695,7 @@ const MenuPage = () => {
                               <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
                                 {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
                               </p>
-                              {(sizes.length > 0 || addons.length > 0) && (
+                              {(sizes.length > 0 || preps.length > 0 || addons.length > 0 || hasPrepOptions) && (
                                 <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Customizable</p>
                               )}
                             </div>
@@ -712,7 +716,7 @@ const MenuPage = () => {
                         /* Photo-Free Editorial Card Layout (zero Veg badge when Pure Veg / Veg & Jain active) */
                         <>
                           <div>
-                            {(!pureVeg || Boolean(item.is_spicy) || sizes.length > 0 || addons.length > 0 || totalInCartQty > 0) && (
+                            {(!pureVeg || Boolean(item.is_spicy) || sizes.length > 0 || preps.length > 0 || addons.length > 0 || totalInCartQty > 0) && (
                               <div className="flex items-center justify-between gap-1.5 mb-2">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   {!pureVeg && (
@@ -736,6 +740,10 @@ const MenuPage = () => {
                                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${theme.tagPill}`} style={s.tagPillStyle}>
                                     {sizes.length} Sizes
                                   </span>
+                                ) : preps.length > 0 ? (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.tagPill}`} style={s.tagPillStyle}>
+                                    {preps.length} Prep
+                                  </span>
                                 ) : addons.length > 0 ? (
                                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.tagPill}`} style={s.tagPillStyle}>
                                     +Add-ons
@@ -752,7 +760,7 @@ const MenuPage = () => {
                               <div className="mt-2 space-y-0.5 rounded-lg px-2 py-1 bg-rose-500/10 border border-rose-500/25">
                                 {cartEntriesForItem.slice(0, 2).map((ce, cIdx) => (
                                   <p key={cIdx} className="text-[10px] font-bold text-rose-500 truncate">
-                                    {ce.quantity}× {ce.specialNotes || 'Regular'}
+                                    {ce.quantity}× {ce.specialNotes || (hasPrepOptions ? 'Regular' : 'Added')}
                                   </p>
                                 ))}
                                 {cartEntriesForItem.length > 2 && (
@@ -767,7 +775,17 @@ const MenuPage = () => {
                               <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
                                 {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
                               </p>
-                              <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Jain / Regular</p>
+                              {preps.length > 0 ? (
+                                <p className={`text-[10px] truncate max-w-[130px] ${theme.cardMuted}`} style={s.cardMutedStyle}>
+                                  {preps.map(p => p.name).join(' / ')}
+                                </p>
+                              ) : hasPrepOptions ? (
+                                <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>
+                                  {prepChoices.join(' / ')}
+                                </p>
+                              ) : (sizes.length > 0 || addons.length > 0) ? (
+                                <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Customizable</p>
+                              ) : null}
                             </div>
                             <button
                               type="button"
