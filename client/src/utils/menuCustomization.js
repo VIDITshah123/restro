@@ -89,6 +89,35 @@ export const getDisplayBasePrice = (item, platform = null) => {
   return getEffectiveUnitPrice(item, platform);
 };
 
+export const parseSizePricesMap = (prep) => {
+  if (!prep || !prep.size_prices) return {};
+  if (typeof prep.size_prices === 'object' && !Array.isArray(prep.size_prices)) {
+    return prep.size_prices;
+  }
+  try {
+    const parsed = JSON.parse(prep.size_prices);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+export const getPrepUnitPrice = (prep, selectedSize = null, platform = null) => {
+  if (!prep) return 0;
+  if (selectedSize) {
+    const map = parseSizePricesMap(prep);
+    const idKey = selectedSize.id !== undefined ? String(selectedSize.id) : null;
+    const nameKey = selectedSize.name ? String(selectedSize.name).trim() : null;
+    const matched = (idKey && map[idKey] !== undefined)
+      ? map[idKey]
+      : (nameKey && map[nameKey] !== undefined ? map[nameKey] : undefined);
+    if (matched !== undefined && matched !== null && matched !== '' && Number.isFinite(Number(matched))) {
+      return parseFloat(Math.max(0, Number(matched)).toFixed(2));
+    }
+  }
+  return getEffectiveUnitPrice(prep, platform);
+};
+
 export const computeCustomizedUnitTotals = ({
   item,
   selectedSize = null,
@@ -96,13 +125,18 @@ export const computeCustomizedUnitTotals = ({
   selectedAddons = [],
   platform = null
 }) => {
-  const basePrice = selectedSize
-    ? getEffectiveUnitPrice(selectedSize, platform)
-    : getEffectiveUnitPrice(item, platform);
+  const sizes = getDishSizes(item);
+  const sizeRequired = sizes.length > 0 && !selectedSize;
 
-  const prepPrice = selectedPrep
-    ? getEffectiveUnitPrice(selectedPrep, platform)
-    : 0;
+  const basePrice = sizeRequired
+    ? null
+    : (selectedSize
+      ? getEffectiveUnitPrice(selectedSize, platform)
+      : getEffectiveUnitPrice(item, platform));
+
+  const prepPrice = sizeRequired || !selectedPrep
+    ? 0
+    : getPrepUnitPrice(selectedPrep, selectedSize, platform);
 
   const addonsTotal = (selectedAddons || []).reduce(
     (sum, a) => sum + getEffectiveUnitPrice(a, platform),
@@ -111,7 +145,7 @@ export const computeCustomizedUnitTotals = ({
 
   const baseCost = selectedSize
     ? (Number(selectedSize.cost_price) > 0 ? Number(selectedSize.cost_price) : Number(item?.cost_price) || 0)
-    : Number(item?.cost_price) || 0;
+    : (sizes.length > 0 ? 0 : (Number(item?.cost_price) || 0));
 
   const prepCost = selectedPrep ? (Number(selectedPrep.cost_price) || 0) : 0;
 
@@ -121,10 +155,11 @@ export const computeCustomizedUnitTotals = ({
   );
 
   return {
-    basePrice: parseFloat(basePrice.toFixed(2)),
+    sizeRequired,
+    basePrice: basePrice === null ? null : parseFloat(basePrice.toFixed(2)),
     prepPrice: parseFloat(prepPrice.toFixed(2)),
     addonsTotal: parseFloat(addonsTotal.toFixed(2)),
-    unitPrice: parseFloat((basePrice + prepPrice + addonsTotal).toFixed(2)),
+    unitPrice: basePrice === null ? null : parseFloat((basePrice + prepPrice + addonsTotal).toFixed(2)),
     unitCost: parseFloat((baseCost + prepCost + addonsCost).toFixed(2))
   };
 };

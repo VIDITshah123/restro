@@ -17,6 +17,24 @@ const normalizeVariantType = (val) => {
 const parseDefaultFlag = (val) =>
   val === true || val === 1 || String(val) === '1' || String(val || '').trim().toLowerCase() === 'true' ? 1 : 0;
 
+const serializeSizePrices = (raw) => {
+  if (!raw) return '{}';
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try { obj = JSON.parse(raw); } catch { return '{}'; }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '{}';
+  const clean = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === '' || v === null || v === undefined) continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) {
+      clean[String(k)] = parseFloat(n.toFixed(2));
+    }
+  }
+  return JSON.stringify(clean);
+};
+
 // ── Get all variants for an item ──────────────────────────────────────────────
 const getVariants = (req, res) => {
   const { id } = req.params; // menu_item_id
@@ -35,7 +53,7 @@ const getVariants = (req, res) => {
 // ── Create variant ────────────────────────────────────────────────────────────
 const createVariant = (req, res) => {
   const { id } = req.params; // menu_item_id
-  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default } = req.body;
+  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default, size_prices } = req.body;
   const vType = normalizeVariantType(variant_type);
   if (!name || !String(name).trim() || (vType === 'size' && (price === undefined || price === ''))) {
     return res.status(400).json({ success: false, message: vType === 'size' ? 'name and price required' : 'name required' });
@@ -43,6 +61,7 @@ const createVariant = (req, res) => {
   const effectivePrice = (price === undefined || price === null || price === '') ? 0 : (parseFloat(price) || 0);
   const effectiveCost = (cost_price === undefined || cost_price === null || cost_price === '') ? 0 : Math.max(0, parseFloat(cost_price) || 0);
   const isDef = vType === 'prep' ? parseDefaultFlag(is_default) : 0;
+  const serializedSizePrices = vType === 'prep' ? serializeSizePrices(size_prices) : '{}';
 
   let insertedId;
   db.transaction(() => {
@@ -50,7 +69,7 @@ const createVariant = (req, res) => {
       db.prepare("UPDATE menu_item_variants SET is_default = 0 WHERE menu_item_id = ? AND COALESCE(variant_type, 'addon') = 'prep'").run(id);
     }
     const info = db.prepare(
-      'INSERT INTO menu_item_variants (menu_item_id, name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO menu_item_variants (menu_item_id, name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default, size_prices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
       id,
       String(name).trim(),
@@ -59,7 +78,8 @@ const createVariant = (req, res) => {
       vType,
       parseOptionalPlatformPrice(swiggy_price),
       parseOptionalPlatformPrice(zomato_price),
-      isDef
+      isDef,
+      serializedSizePrices
     );
     insertedId = info.lastInsertRowid;
   })();
@@ -78,7 +98,7 @@ const updateVariant = (req, res) => {
     return res.status(404).json({ success: false, message: 'Variant not found' });
   }
 
-  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default } = req.body;
+  const { name, price, cost_price, variant_type, swiggy_price, zomato_price, is_default, size_prices } = req.body;
   const vType = variant_type !== undefined ? normalizeVariantType(variant_type) : normalizeVariantType(existing.variant_type);
   const nextName = name !== undefined ? String(name).trim() : existing.name;
   const nextPrice = price !== undefined ? ((price === '' || price === null) ? 0 : (parseFloat(price) || 0)) : existing.price;
@@ -88,6 +108,9 @@ const updateVariant = (req, res) => {
   const nextDef = vType === 'prep'
     ? (is_default !== undefined ? parseDefaultFlag(is_default) : (existing.is_default ? 1 : 0))
     : 0;
+  const nextSizePrices = vType === 'prep'
+    ? (size_prices !== undefined ? serializeSizePrices(size_prices) : (existing.size_prices || '{}'))
+    : '{}';
   const itemId = id || existing.menu_item_id;
 
   db.transaction(() => {
@@ -95,7 +118,7 @@ const updateVariant = (req, res) => {
       db.prepare("UPDATE menu_item_variants SET is_default = 0 WHERE menu_item_id = ? AND COALESCE(variant_type, 'addon') = 'prep'").run(itemId);
     }
     db.prepare(
-      'UPDATE menu_item_variants SET name=?, price=?, cost_price=?, variant_type=?, swiggy_price=?, zomato_price=?, is_default=? WHERE id=?'
+      'UPDATE menu_item_variants SET name=?, price=?, cost_price=?, variant_type=?, swiggy_price=?, zomato_price=?, is_default=?, size_prices=? WHERE id=?'
     ).run(
       nextName,
       nextPrice,
@@ -104,6 +127,7 @@ const updateVariant = (req, res) => {
       nextSwiggy,
       nextZomato,
       nextDef,
+      nextSizePrices,
       variantId
     );
   })();

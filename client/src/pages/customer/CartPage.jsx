@@ -261,7 +261,7 @@ const CartPage = () => {
                         )}
                       </div>
                       <p className={`text-sm font-black mb-3 ${theme.priceText}`} style={s.priceStyle}>
-                        {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
+                        {sizes.length > 0 ? 'Select Size' : `₹${displayPrice}`}
                       </p>
                     </div>
                     <button

@@ -7,6 +7,7 @@ import {
   getDefaultDishPrep,
   getDishAddons,
   getDishTagOptions,
+  getPrepUnitPrice,
   computeCustomizedUnitTotals,
   formatCustomizationNotes
 } from '../../utils/menuCustomization';
@@ -29,8 +30,7 @@ const DishCustomizationModal = ({
 
   useEffect(() => {
     if (!item) return;
-    const sizes = getDishSizes(item);
-    setSelectedSize(sizes.length > 0 ? sizes[0] : null);
+    setSelectedSize(null);
     setSelectedPrep(getDefaultDishPrep(item));
     setSelectedAddons([]);
     setVegType('Regular');
@@ -46,6 +46,7 @@ const DishCustomizationModal = ({
   const sizes = getDishSizes(item);
   const preps = getDishPreps(item);
   const addons = getDishAddons(item);
+  const sizeRequired = sizes.length > 0 && !selectedSize;
   const totals = computeCustomizedUnitTotals({
     item,
     selectedSize,
@@ -56,6 +57,7 @@ const DishCustomizationModal = ({
   const { hasPrepOptions, prepChoices, extraTags } = getDishTagOptions(item, pureVeg);
 
   const handleConfirm = () => {
+    if (sizeRequired) return;
     const specialNotes = formatCustomizationNotes({
       selectedSize,
       selectedPrep,
@@ -104,7 +106,9 @@ const DishCustomizationModal = ({
                 )}
               </h2>
               <p className={`text-sm font-semibold mt-0.5 ${theme.priceText}`} style={s.priceStyle}>
-                {selectedSize ? `${selectedSize.name} · ₹${totals.basePrice}` : `₹${totals.basePrice}`}
+                {sizeRequired
+                  ? 'Select a size to see price'
+                  : (selectedSize ? `${selectedSize.name} · ₹${totals.basePrice}` : `₹${totals.basePrice}`)}
               </p>
             </div>
             <button
@@ -143,13 +147,13 @@ const DishCustomizationModal = ({
               </div>
             )}
 
-            {preps.length > 0 && (
+            {preps.length > 0 && (sizes.length === 0 || selectedSize) && (
               <div>
                 <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Preparation Preference</h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {preps.map((pr) => {
                     const isSelected = selectedPrep?.id === pr.id;
-                    const prepPrice = Number(pr.price) || 0;
+                    const prepPrice = getPrepUnitPrice(pr, selectedSize);
                     return (
                       <button
                         key={pr.id}
@@ -301,13 +305,16 @@ const DishCustomizationModal = ({
 
           <div className="pt-4 mt-2 shrink-0 border-t border-current/10">
             <motion.button
-              whileTap={{ scale: 0.98 }}
+              whileTap={sizeRequired ? undefined : { scale: 0.98 }}
+              disabled={sizeRequired}
               onClick={handleConfirm}
-              className={`w-full font-black py-4 rounded-2xl transition-all flex justify-between items-center px-6 text-base sm:text-lg tracking-wide uppercase cursor-pointer ${theme.primaryCta}`}
-              style={s.primaryCtaStyle}
+              className={`w-full font-black py-4 rounded-2xl transition-all flex justify-between items-center px-6 text-base sm:text-lg tracking-wide uppercase ${
+                sizeRequired ? 'opacity-50 cursor-not-allowed border' : `cursor-pointer ${theme.primaryCta}`
+              }`}
+              style={sizeRequired ? s.secondaryCtaStyle : s.primaryCtaStyle}
             >
-              <span>Add to Cart</span>
-              <span>₹{(totals.unitPrice * qty).toFixed(0)}</span>
+              <span>{sizeRequired ? 'Select a Size' : 'Add to Cart'}</span>
+              {!sizeRequired && <span>₹{(totals.unitPrice * qty).toFixed(0)}</span>}
             </motion.button>
           </div>
         </motion.div>

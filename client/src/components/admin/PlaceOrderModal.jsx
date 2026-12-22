@@ -13,6 +13,7 @@ import {
   getDefaultDishPrep,
   getDishAddons,
   getDishTagOptions,
+  getPrepUnitPrice,
   getEffectiveUnitPrice,
   getDisplayBasePrice,
   computeCustomizedUnitTotals,
@@ -306,10 +307,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
 
   // Open customization modal
   const openCustomizer = (item, presetPrep = 'Regular') => {
-    const sizes = getDishSizes(item);
     const defaultPrep = getDefaultDishPrep(item);
     setCustomizingItem(item);
-    setCustomSize(sizes.length > 0 ? sizes[0] : null);
+    setCustomSize(null);
     setCustomPrep(defaultPrep);
     setCustomPrepChoice(presetPrep);
     setCustomExtraTags([]);
@@ -322,6 +322,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
   // Add customized item to cart
   const confirmCustomization = () => {
     if (!customizingItem) return;
+    if (getDishSizes(customizingItem).length > 0 && !customSize) return;
     const { hasPrepOptions } = getDishTagOptions(customizingItem, pureVeg);
     const totals = computeCustomizedUnitTotals({
       item: customizingItem,
@@ -752,14 +753,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                             </div>
                             <div className="text-right shrink-0">
                               <span className="text-xs text-amber-400 font-mono font-black">
-                                {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
+                                {sizes.length > 0 ? 'Select Size' : `₹${displayPrice}`}
                               </span>
                               {totalInCartQty > 0 && (
                                 <div className="text-[10px] font-black text-rose-300 bg-rose-500/20 border border-rose-500/35 px-1.5 py-0.5 rounded-full mt-0.5 inline-block">
                                   {totalInCartQty} added
                                 </div>
                               )}
-                              {platformDiffers && (
+                              {sizes.length === 0 && platformDiffers && (
                                 <div className="text-[10px] text-gray-500 line-through font-mono">Store ₹{storePrice}</div>
                               )}
                             </div>
@@ -1275,7 +1276,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                         </h3>
                       </div>
                       <p className="text-xs text-amber-400/90 font-mono mt-0.5">
-                        {activePricingPlatform ? `${activePricingPlatform} Price` : 'Store Price'}: ₹{totals.basePrice}
+                        {totals.sizeRequired
+                          ? 'Select a size to see price'
+                          : `${activePricingPlatform ? `${activePricingPlatform} Price` : 'Store Price'}: ₹${totals.basePrice}`}
                       </p>
                     </div>
                     <button
@@ -1319,7 +1322,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                     )}
 
                     {/* Step 2: Custom Preparation Preference (Crust / Roti Base / etc.) */}
-                    {preps.length > 0 && (
+                    {preps.length > 0 && (sizes.length === 0 || customSize) && (
                       <div>
                         <label className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block mb-2">
                           Preparation Preference
@@ -1327,7 +1330,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           {preps.map(pr => {
                             const selected = customPrep?.id === pr.id;
-                            const prPrice = getEffectiveUnitPrice(pr, activePricingPlatform);
+                            const prPrice = getPrepUnitPrice(pr, customSize, activePricingPlatform);
                             return (
                               <button
                                 key={pr.id}
@@ -1482,10 +1485,15 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'd
 
                     <button
                       type="button"
+                      disabled={totals.sizeRequired}
                       onClick={confirmCustomization}
-                      className="flex-1 py-3 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-[0_0_15px_rgba(245,158,11,0.25)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] cursor-pointer"
+                      className={`flex-1 py-3 font-black text-xs uppercase tracking-wider rounded-xl transition-all ${
+                        totals.sizeRequired
+                          ? 'bg-white/10 text-gray-400 cursor-not-allowed'
+                          : 'bg-gradient-to-r from-amber-600 to-amber-500 text-black shadow-[0_0_15px_rgba(245,158,11,0.25)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] cursor-pointer'
+                      }`}
                     >
-                      Add to Order · ₹{(totals.unitPrice * customQty).toFixed(2)}
+                      {totals.sizeRequired ? 'Select a Size First' : `Add to Order · ₹${(totals.unitPrice * customQty).toFixed(2)}`}
                     </button>
                   </div>
                 </motion.div>

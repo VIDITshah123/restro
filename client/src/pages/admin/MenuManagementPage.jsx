@@ -8,6 +8,7 @@ import {
   getDishSizes,
   getDishPreps,
   getDishAddons,
+  parseSizePricesMap,
   serializeVariantsForSheet,
   parseVariantsFromSheet
 } from '../../utils/menuCustomization';
@@ -34,7 +35,8 @@ const MenuManagementPage = () => {
     swiggy_price: '',
     zomato_price: '',
     cost_price: '',
-    is_default: false
+    is_default: false,
+    size_prices: {}
   });
   const [isDesignModalOpen, setIsDesignModalOpen] = useState(false);
   const [menuShowPhotos, setMenuShowPhotos] = useState(true);
@@ -72,6 +74,7 @@ const MenuManagementPage = () => {
     name: '',
     description: '',
     price: '',
+    has_sizes_pricing: false,
     swiggy_price: '',
     zomato_price: '',
     cost_price: '',
@@ -257,10 +260,12 @@ const MenuManagementPage = () => {
     setShowComboBuilder(willShowCombo);
     if (item) {
       setEditingItem(item);
+      const itemSizes = getDishSizes(item);
       const parsed = {
         name: item.name,
         description: item.description || '',
         price: item.price,
+        has_sizes_pricing: itemSizes.length > 0 && Number(item.price) <= 0,
         swiggy_price: item.swiggy_price ?? '',
         zomato_price: item.zomato_price ?? '',
         cost_price: item.cost_price || '',
@@ -279,7 +284,7 @@ const MenuManagementPage = () => {
     } else {
       setEditingItem(null);
       setFormData({
-        name: '', description: '', price: '', swiggy_price: '', zomato_price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_spicy: 0, is_available: 1, tags: []
+        name: '', description: '', price: '', has_sizes_pricing: false, swiggy_price: '', zomato_price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_spicy: 0, is_available: 1, tags: []
       });
       setImagePreview(null);
       setComboSelections({});
@@ -335,8 +340,10 @@ const MenuManagementPage = () => {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    const { has_sizes_pricing, ...rest } = formData;
     const payload = {
-      ...formData,
+      ...rest,
+      price: has_sizes_pricing && (rest.price === '' || rest.price === null || rest.price === undefined) ? 0 : rest.price,
       is_veg: pureVeg ? 1 : formData.is_veg,
       is_spicy: formData.is_spicy ? 1 : 0,
       tags: JSON.stringify(formData.tags)
@@ -377,7 +384,8 @@ const MenuManagementPage = () => {
       swiggy_price: '',
       zomato_price: '',
       cost_price: '',
-      is_default: false
+      is_default: false,
+      size_prices: {}
     });
     const res = await api.get(`/menu/${item.id}/variants`);
     setVariants(res.data.data || []);
@@ -392,7 +400,8 @@ const MenuManagementPage = () => {
         swiggy_price: variantForm.swiggy_price === '' ? null : Number(variantForm.swiggy_price),
         zomato_price: variantForm.zomato_price === '' ? null : Number(variantForm.zomato_price),
         cost_price: variantForm.cost_price === '' ? 0 : Number(variantForm.cost_price),
-        is_default: variantForm.variant_type === 'prep' ? Boolean(variantForm.is_default) : false
+        is_default: variantForm.variant_type === 'prep' ? Boolean(variantForm.is_default) : false,
+        size_prices: variantForm.variant_type === 'prep' ? (variantForm.size_prices || {}) : {}
       });
       const res = await api.get(`/menu/${variantPanelItem.id}/variants`);
       setVariants(res.data.data || []);
@@ -403,7 +412,8 @@ const MenuManagementPage = () => {
         swiggy_price: '',
         zomato_price: '',
         cost_price: '',
-        is_default: false
+        is_default: false,
+        size_prices: {}
       }));
       fetchMenu();
     } catch (err) {
@@ -669,6 +679,27 @@ const MenuManagementPage = () => {
     return ws;
   };
 
+  const downloadSampleDemo = () => {
+    const headers = pureVeg
+      ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns']
+      : ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'IsVeg', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns'];
+
+    const row = (vegVal, colsAfterVeg) => (pureVeg ? colsAfterVeg : [vegVal, ...colsAfterVeg]);
+
+    const demoRows = [
+      row('Veg', ['Margherita Pizza', 'Pizza', 0, '', '', '', 'No', 'Yes', 'Classic mozzarella & San Marzano tomato sauce (price comes from selected size)', 'Bestseller', '8 inch:249:299:299:85 | 10 inch:399:469:469:130 | 14 inch:549:629:629:185', 'Thin Crust:0::::Default | Hand Tossed:0 | Cheese Burst:80:95:95:25', 'Extra Cheese:60:75:75:20 | Black Olives:40:50:50:10']),
+      row('Veg', ['Peri Peri Paneer Pizza', 'Pizza', 0, '', '', '', 'Yes', 'Yes', 'Spiced peri-peri cottage cheese, peppers & onion', 'Jain, Half Jain', '8 inch:329:379:379:110 | 10 inch:479:549:549:165', 'Thin Crust:0::::Default | Cheese Burst:90:105:105:30', 'Extra Paneer:70:85:85:25']),
+      row('Veg', ['Tandoori Roti', 'Breads', 35, 45, 45, 10, 'No', 'Yes', 'Fresh clay-oven flatbread — choose flour base', '', '', 'Maida Roti:0::::Default | Whole Wheat Roti:15:::5', 'Butter Brush:10:::3']),
+      row('Veg', ['Paneer Butter Masala', 'Main Course', 290, 349, 349, 115, 'No', 'Yes', 'Rich tomato cashew gravy with soft paneer cubes', 'Jain, Half Jain, Less Oil', '', '', 'Extra Gravy:50:60:60:15']),
+      row(pureVeg ? 'Veg' : 'Non-Veg', [pureVeg ? 'Hot Schezwan Fries' : 'Crispy Chicken Wings', 'Starters', pureVeg ? 140 : 240, pureVeg ? 179 : 289, pureVeg ? 179 : 289, pureVeg ? 45 : 95, 'Yes', 'Yes', pureVeg ? 'Golden fries tossed in fiery Schezwan glaze' : 'Double-fried wings glazed in spicy peri-peri sauce', 'Spicy Special', '', '', 'Cheese Dip:40:50:50:12 | Jalapeno Dip:35:45:45:10'])
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, buildMenuWorksheet([headers, ...demoRows]), 'Menu');
+    XLSX.utils.book_append_sheet(wb, buildWorkbookGuideSheet(), 'Guide');
+    XLSX.writeFile(wb, 'Menu_Sample_Demo.xlsx');
+  };
+
   const downloadFormat = () => {
     const headers = pureVeg
       ? ['Name', 'Category', 'StorePrice', 'SwiggyPrice', 'ZomatoPrice', 'CostPrice', 'Spicy', 'Available', 'Description', 'Tags', 'Sizes', 'PrepPreferences', 'AddOns']
@@ -866,10 +897,13 @@ const MenuManagementPage = () => {
             {!pureVeg && <option>Type (Veg First)</option>}
             {!pureVeg && <option>Type (Non-Veg First)</option>}
           </select>
-          <button onClick={downloadFormat} className="flex items-center gap-2 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Download updated Excel import template">
+          <button onClick={downloadFormat} className="flex items-center gap-2 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/10 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Download blank Excel import template">
             <Download size={15} /> Format
           </button>
-          <button onClick={exportMenuExcel} className="flex items-center gap-2 bg-sky-500/10 border border-sky-500/20 text-sky-300 hover:bg-sky-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Export current menu with Swiggy/Zomato prices, Sizes & Add-ons">
+          <button onClick={downloadSampleDemo} className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/25 text-amber-300 hover:bg-amber-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Download a 5-dish demo Excel file showing how to fill Sizes, Prep Preferences, Spicy & Tags">
+            <FileSpreadsheet size={15} /> Sample Excel
+          </button>
+          <button onClick={exportMenuExcel} className="flex items-center gap-2 bg-sky-500/10 border border-sky-500/20 text-sky-300 hover:bg-sky-500/20 px-4 py-2.5 rounded-xl font-medium text-sm transition-all cursor-pointer" title="Export current menu with Swiggy/Zomato prices, Sizes, Prep Preferences & Add-ons">
             <Download size={15} /> Export
           </button>
           <div>
@@ -1028,7 +1062,23 @@ const MenuManagementPage = () => {
                 </td>
                 <td className="px-5 py-4 text-sm text-gray-500">{item.category}</td>
                 <td className="px-5 py-4">
-                  <div className="font-black text-amber-500">₹{item.price}</div>
+                  {(() => {
+                    const itemSizes = getDishSizes(item);
+                    if (itemSizes.length > 0) {
+                      const sPrices = itemSizes.map(s => Number(s.price) || 0).filter(n => n > 0);
+                      const minP = sPrices.length > 0 ? Math.min(...sPrices) : 0;
+                      const maxP = sPrices.length > 0 ? Math.max(...sPrices) : 0;
+                      return (
+                        <div>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-sky-500/15 border border-sky-500/30 text-sky-300">
+                            {minP === maxP ? `₹${minP}` : `₹${minP} – ₹${maxP}`}
+                          </span>
+                          <div className="text-[10px] text-gray-500 mt-0.5 font-semibold">By Size ({itemSizes.length})</div>
+                        </div>
+                      );
+                    }
+                    return <div className="font-black text-amber-500">₹{item.price}</div>;
+                  })()}
                   {(Number(item.swiggy_price) > 0 || Number(item.zomato_price) > 0) && (
                     <div className="flex flex-wrap gap-1.5 mt-1 text-[10px] font-bold">
                       {Number(item.swiggy_price) > 0 && (
@@ -1149,6 +1199,8 @@ const MenuManagementPage = () => {
                       const isDef = Number(v.is_default) === 1;
                       const extraPrice = Number(v.price) || 0;
                       const extraCost = Number(v.cost_price) || 0;
+                      const sizePriceMap = parseSizePricesMap(v);
+                      const panelSizes = variants.filter(sz => (sz.variant_type || 'addon') === 'size');
                       return (
                         <div key={v.id} className={`flex items-center justify-between border rounded-xl px-4 py-2.5 ${isDef ? 'bg-emerald-500/10 border-emerald-500/35' : 'bg-white/5 border-white/10'}`}>
                           <div>
@@ -1164,7 +1216,12 @@ const MenuManagementPage = () => {
                               {extraCost > 0 && <span>Cost: ₹{extraCost}</span>}
                               {Number(v.swiggy_price) > 0 && <span className="text-orange-300">Swiggy +₹{v.swiggy_price}</span>}
                               {Number(v.zomato_price) > 0 && <span className="text-rose-300">Zomato +₹{v.zomato_price}</span>}
-                              {extraPrice <= 0 && extraCost <= 0 && <span className="text-emerald-400/80">Free option</span>}
+                              {panelSizes.map(sz => (
+                                sizePriceMap[String(sz.id)] !== undefined ? (
+                                  <span key={sz.id} className="text-sky-300">{sz.name}: +₹{sizePriceMap[String(sz.id)]}</span>
+                                ) : null
+                              ))}
+                              {extraPrice <= 0 && extraCost <= 0 && Object.keys(sizePriceMap).length === 0 && <span className="text-emerald-400/80">Free option</span>}
                             </div>
                           </div>
                           <div className="flex items-center gap-2.5">
@@ -1279,15 +1336,43 @@ const MenuManagementPage = () => {
                 />
               </div>
               {variantForm.variant_type === 'prep' && (
-                <label className="flex items-center gap-2.5 bg-emerald-500/5 border border-emerald-500/20 rounded-xl px-3 py-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(variantForm.is_default)}
-                    onChange={e => setVariantForm({ ...variantForm, is_default: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                  <span className="text-xs font-bold text-emerald-300">Set as default preparation preference for this dish</span>
-                </label>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2.5 bg-emerald-500/5 border border-emerald-500/20 rounded-xl px-3 py-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(variantForm.is_default)}
+                      onChange={e => setVariantForm({ ...variantForm, is_default: e.target.checked })}
+                      className="accent-emerald-500 w-4 h-4"
+                    />
+                    <span className="text-xs font-bold text-emerald-300">Set as default preparation preference for this dish</span>
+                  </label>
+                  {variants.some(sz => (sz.variant_type || 'addon') === 'size') && (
+                    <div className="bg-sky-500/5 border border-sky-500/20 rounded-xl p-2.5 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                        Per-Size Extra Price (Optional — leave blank to use +₹ above)
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {variants.filter(sz => (sz.variant_type || 'addon') === 'size').map(sz => (
+                          <div key={sz.id} className="flex items-center gap-1.5 bg-black/30 border border-white/10 rounded-lg px-2 py-1">
+                            <span className="text-[11px] font-bold text-gray-300 truncate">{sz.name}</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="+₹"
+                              value={variantForm.size_prices?.[sz.id] ?? ''}
+                              onChange={e => setVariantForm(prev => ({
+                                ...prev,
+                                size_prices: { ...(prev.size_prices || {}), [sz.id]: e.target.value }
+                              }))}
+                              className="w-16 ml-auto bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-xs text-amber-300 outline-none"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
               <div className="flex gap-2">
                 <input
@@ -1356,7 +1441,35 @@ const MenuManagementPage = () => {
                 </button>
               </div>
               <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
-                <div><label className={labelCls}>Store Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="text-xs text-gray-500 uppercase tracking-widest font-bold">Store Sell Price (₹)</label>
+                    <label className="flex items-center gap-1 text-[10px] text-sky-300 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.has_sizes_pricing)}
+                        onChange={e => setFormData(prev => ({
+                          ...prev,
+                          has_sizes_pricing: e.target.checked,
+                          price: e.target.checked ? 0 : prev.price
+                        }))}
+                        className="accent-sky-400"
+                      />
+                      By Size
+                    </label>
+                  </div>
+                  <input
+                    required={!formData.has_sizes_pricing}
+                    disabled={Boolean(formData.has_sizes_pricing)}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={formData.has_sizes_pricing ? 0 : formData.price}
+                    onChange={e => setFormData({...formData, price: e.target.value})}
+                    placeholder={formData.has_sizes_pricing ? 'Set via Variants & Preferences' : 'e.g. 199'}
+                    className={`${inputCls} ${formData.has_sizes_pricing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  />
+                </div>
                 <div>
                   <label className={labelCls}>Cost Price (₹) <span className="text-[10px] text-gray-600 normal-case font-normal">(Optional)</span></label>
                   <input type="number" min="0" step="0.01" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional (needed for Profit Reports)" readOnly={showComboBuilder} />

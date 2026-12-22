@@ -578,7 +578,7 @@ const MenuPage = () => {
                         <span className={`shrink-0 w-2.5 h-2.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
                       )}
                     </div>
-                    <p className={`font-black text-sm ${theme.recPrice}`} style={s.priceStyle}>{hasSizes ? `From ₹${baseDisplay}` : `₹${baseDisplay}`}</p>
+                    <p className={`font-black text-sm ${theme.recPrice}`} style={s.priceStyle}>{hasSizes ? 'Select Size' : `₹${baseDisplay}`}</p>
                   </div>
                   <button
                     type="button"
@@ -693,7 +693,7 @@ const MenuPage = () => {
                           <div className="pt-2.5 mt-2 flex items-center justify-between gap-2 border-t border-current/10">
                             <div>
                               <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
-                                {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
+                                {sizes.length > 0 ? 'Select Size' : `₹${displayPrice}`}
                               </p>
                               {(sizes.length > 0 || preps.length > 0 || addons.length > 0 || hasPrepOptions) && (
                                 <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Customizable</p>
@@ -773,7 +773,7 @@ const MenuPage = () => {
                           <div className="pt-3 mt-3 border-t border-current/10 flex items-center justify-between gap-2">
                             <div>
                               <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
-                                {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
+                                {sizes.length > 0 ? 'Select Size' : `₹${displayPrice}`}
                               </p>
                               {preps.length > 0 ? (
                                 <p className={`text-[10px] truncate max-w-[130px] ${theme.cardMuted}`} style={s.cardMutedStyle}>

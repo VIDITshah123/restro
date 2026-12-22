@@ -117,6 +117,7 @@ const createMenuItem = (req, res) => {
   const pureVeg = isPureVeg(db);
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : 1);
   const effectiveIsSpicy = parseIsSpicy(is_spicy, 0);
+  const parsedSellPrice = (price === undefined || price === null || price === '') ? 0 : Math.max(0, parseFloat(price) || 0);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const insert = db.prepare(`
     INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, image_url, is_veg, is_spicy, tags, is_available, station)
@@ -125,7 +126,7 @@ const createMenuItem = (req, res) => {
   const info = insert.run(
     name,
     description,
-    price,
+    parsedSellPrice,
     Math.max(0, parseFloat(cost_price) || 0),
     parseOptionalPrice(swiggy_price),
     parseOptionalPrice(zomato_price),
@@ -154,6 +155,7 @@ const updateMenuItem = (req, res) => {
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : (existing?.is_veg ?? 1));
   const effectiveIsSpicy = is_spicy !== undefined ? parseIsSpicy(is_spicy, existing?.is_spicy ?? 0) : (existing?.is_spicy ?? 0);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
+  const parsedSellPrice = (price === undefined || price === null || price === '') ? 0 : Math.max(0, parseFloat(price) || 0);
   const parsedCost = Math.max(0, parseFloat(cost_price) || 0);
   const nextSwiggy = swiggy_price !== undefined ? parseOptionalPrice(swiggy_price) : (existing?.swiggy_price ?? null);
   const nextZomato = zomato_price !== undefined ? parseOptionalPrice(zomato_price) : (existing?.zomato_price ?? null);
@@ -162,7 +164,7 @@ const updateMenuItem = (req, res) => {
     SET name=?, description=?, price=?, cost_price=?, swiggy_price=?, zomato_price=?, category=?, image_url=?, is_veg=?, is_spicy=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, parsedCost, nextSwiggy, nextZomato, category, image_url, effectiveIsVeg, effectiveIsSpicy, serializedTags, is_available, nextStation, id);
+  update.run(name, description, parsedSellPrice, parsedCost, nextSwiggy, nextZomato, category, image_url, effectiveIsVeg, effectiveIsSpicy, serializedTags, is_available, nextStation, id);
   emitCostStatus(req);
   if (req.io) req.io.of('/customer').emit('menu:updated', { itemId: parseInt(id, 10) });
   res.json({ success: true, costPriceStatus: getCostPriceStatus(db) });
@@ -243,11 +245,13 @@ const bulkImportMenu = (req, res) => {
       try {
         const cleanName = String(item.name || '').trim();
         const cleanCategory = String(item.category || '').trim();
-        const parsedPrice = parseFloat(item.price);
-        if (!cleanName || !Number.isFinite(parsedPrice) || !cleanCategory) {
+        const hasSizesInImport = Array.isArray(item.variants) && item.variants.some((v) => String(v?.variant_type || '').toLowerCase() === 'size');
+        const rawPriceVal = item.price === undefined || item.price === null || item.price === '' ? (hasSizesInImport ? 0 : NaN) : parseFloat(item.price);
+        if (!cleanName || !Number.isFinite(rawPriceVal) || !cleanCategory) {
           results.errors.push(`Row ${i + 2}: Missing required fields (Name, StorePrice, Category)`);
           continue;
         }
+        const parsedPrice = Math.max(0, rawPriceVal);
 
         const rawIsVeg = item.is_veg;
         const normalizedVegStr = rawIsVeg !== undefined && rawIsVeg !== null ? String(rawIsVeg).trim().toLowerCase() : '';

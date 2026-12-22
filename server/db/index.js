@@ -108,6 +108,7 @@ const runMigrations = () => {
     ensureColumn('menu_item_variants', 'swiggy_price', 'REAL DEFAULT NULL');
     ensureColumn('menu_item_variants', 'zomato_price', 'REAL DEFAULT NULL');
     ensureColumn('menu_item_variants', 'is_default', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('menu_item_variants', 'size_prices', "TEXT DEFAULT '{}'");
     ensureColumn('orders', 'platform_commission_rate', 'REAL DEFAULT 0');
     ensureColumn('orders', 'platform_commission_amount', 'REAL DEFAULT 0');
     ensureColumn('orders', 'platform_net_payout', 'REAL DEFAULT 0');
