@@ -6,6 +6,16 @@ const DEFAULT_CHARGES = [
   { id: 'service_charge', name: 'Service Charge', type: 'fixed', rate: 10, enabled: true, applyTo: 'dine_in' }
 ];
 
+const DEFAULT_PLATFORM_COMMISSIONS = {
+  Swiggy: 22,
+  Zomato: 22,
+  MagicPin: 15,
+  'Uber Eats': 20,
+  Other: 0
+};
+
+const VALID_MENU_THEMES = new Set(['midnight_gold', 'ivory_bistro', 'botanical_fresh']);
+
 const VALID_SCOPES = new Set(['all', 'dine_in', 'takeaway', 'delivery']);
 const VALID_TYPES = new Set(['percent', 'fixed']);
 
@@ -46,7 +56,7 @@ const validateAndNormalizeCharges = (rawList) => {
 
 const getBillingConfig = (db) => {
   const rows = db.prepare(
-    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg')"
+    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg', 'menu_show_photos', 'menu_theme', 'platform_commissions')"
   ).all();
   const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
 
@@ -55,6 +65,27 @@ const getBillingConfig = (db) => {
     : String(map.billing_taxes_enabled).toLowerCase() !== 'false';
 
   const pureVeg = String(map.pure_veg || 'false').toLowerCase() === 'true';
+  const menuShowPhotos = map.menu_show_photos === undefined
+    ? true
+    : String(map.menu_show_photos).toLowerCase() !== 'false';
+  const menuTheme = VALID_MENU_THEMES.has(map.menu_theme) ? map.menu_theme : 'midnight_gold';
+
+  let platformCommissions = { ...DEFAULT_PLATFORM_COMMISSIONS };
+  if (map.platform_commissions) {
+    try {
+      const parsedComm = JSON.parse(map.platform_commissions);
+      if (parsedComm && typeof parsedComm === 'object' && !Array.isArray(parsedComm)) {
+        for (const [k, v] of Object.entries(parsedComm)) {
+          const num = Number(v);
+          if (Number.isFinite(num) && num >= 0 && num <= 100) {
+            platformCommissions[k] = parseFloat(num.toFixed(2));
+          }
+        }
+      }
+    } catch {
+      platformCommissions = { ...DEFAULT_PLATFORM_COMMISSIONS };
+    }
+  }
 
   let charges = DEFAULT_CHARGES;
   if (map.billing_charges_config) {
@@ -76,6 +107,9 @@ const getBillingConfig = (db) => {
     restaurantName: map.restaurant_name || 'Yummy Bites',
     gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1',
     pureVeg,
+    menuShowPhotos,
+    menuTheme,
+    platformCommissions,
     features: license.features,
     limits: license.limits
   };

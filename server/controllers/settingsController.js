@@ -18,6 +18,9 @@ const getSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
+        menuShowPhotos: billingConfig.menuShowPhotos,
+        menuTheme: billingConfig.menuTheme,
+        platformCommissions: billingConfig.platformCommissions,
         nonVegDishCount: getNonVegDishCount(db),
         features: billingConfig.features,
         limits: billingConfig.limits,
@@ -92,6 +95,36 @@ const updateSettings = (req, res) => {
       nextPureVeg = updates.pure_veg === true || String(updates.pure_veg).toLowerCase() === 'true' ? 'true' : 'false';
     }
 
+    let nextMenuShowPhotos;
+    if (updates.menuShowPhotos !== undefined || updates.menu_show_photos !== undefined) {
+      const rawPhotos = updates.menuShowPhotos !== undefined ? updates.menuShowPhotos : updates.menu_show_photos;
+      nextMenuShowPhotos = (rawPhotos === true || String(rawPhotos).toLowerCase() === 'true') ? 'true' : 'false';
+    }
+
+    let nextMenuTheme;
+    if (updates.menuTheme !== undefined || updates.menu_theme !== undefined) {
+      const rawTheme = String(updates.menuTheme !== undefined ? updates.menuTheme : updates.menu_theme).trim();
+      if (['midnight_gold', 'ivory_bistro', 'botanical_fresh'].includes(rawTheme)) {
+        nextMenuTheme = rawTheme;
+      }
+    }
+
+    let nextPlatformCommissionsJson;
+    if (updates.platformCommissions !== undefined || updates.platform_commissions !== undefined) {
+      const rawComm = updates.platformCommissions !== undefined ? updates.platformCommissions : updates.platform_commissions;
+      const parsedComm = typeof rawComm === 'string' ? JSON.parse(rawComm) : rawComm;
+      if (parsedComm && typeof parsedComm === 'object' && !Array.isArray(parsedComm)) {
+        const normalized = {};
+        for (const [k, v] of Object.entries(parsedComm)) {
+          const num = Number(v);
+          if (k.trim() && Number.isFinite(num) && num >= 0 && num <= 100) {
+            normalized[k.trim()] = parseFloat(num.toFixed(2));
+          }
+        }
+        nextPlatformCommissionsJson = JSON.stringify(normalized);
+      }
+    }
+
     let nextChargesJson;
     if (updates.charges !== undefined || updates.billing_charges_config !== undefined) {
       const raw = updates.charges !== undefined ? updates.charges : updates.billing_charges_config;
@@ -118,6 +151,15 @@ const updateSettings = (req, res) => {
       if (nextPureVeg !== undefined) {
         upsert.run('pure_veg', nextPureVeg);
       }
+      if (nextMenuShowPhotos !== undefined) {
+        upsert.run('menu_show_photos', nextMenuShowPhotos);
+      }
+      if (nextMenuTheme !== undefined) {
+        upsert.run('menu_theme', nextMenuTheme);
+      }
+      if (nextPlatformCommissionsJson !== undefined) {
+        upsert.run('platform_commissions', nextPlatformCommissionsJson);
+      }
       if (nextChargesJson !== undefined) {
         upsert.run('billing_charges_config', nextChargesJson);
       }
@@ -134,13 +176,20 @@ const updateSettings = (req, res) => {
       req.io.of('/waiter').emit('settings:billingUpdated', billingConfig);
       req.io.of('/customer').emit('settings:billingUpdated', billingConfig);
 
-      if (nextPureVeg !== undefined) {
-        const dietPayload = { pureVeg: billingConfig.pureVeg, nonVegDishCount };
-        req.io.of('/admin').emit('settings:restaurantUpdated', dietPayload);
-        req.io.of('/waiter').emit('settings:restaurantUpdated', dietPayload);
-        req.io.of('/customer').emit('settings:restaurantUpdated', dietPayload);
-        req.io.of('/kitchen').emit('settings:restaurantUpdated', dietPayload);
-        req.io.of('/admin').emit('menu:costStatusUpdated', getCostPriceStatus(db));
+      if (nextPureVeg !== undefined || nextMenuShowPhotos !== undefined || nextMenuTheme !== undefined) {
+        const restPayload = {
+          pureVeg: billingConfig.pureVeg,
+          nonVegDishCount,
+          menuShowPhotos: billingConfig.menuShowPhotos,
+          menuTheme: billingConfig.menuTheme
+        };
+        req.io.of('/admin').emit('settings:restaurantUpdated', restPayload);
+        req.io.of('/waiter').emit('settings:restaurantUpdated', restPayload);
+        req.io.of('/customer').emit('settings:restaurantUpdated', restPayload);
+        req.io.of('/kitchen').emit('settings:restaurantUpdated', restPayload);
+        if (nextPureVeg !== undefined) {
+          req.io.of('/admin').emit('menu:costStatusUpdated', getCostPriceStatus(db));
+        }
       }
     }
 
@@ -152,6 +201,9 @@ const updateSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
+        menuShowPhotos: billingConfig.menuShowPhotos,
+        menuTheme: billingConfig.menuTheme,
+        platformCommissions: billingConfig.platformCommissions,
         nonVegDishCount,
         features: billingConfig.features,
         limits: billingConfig.limits,

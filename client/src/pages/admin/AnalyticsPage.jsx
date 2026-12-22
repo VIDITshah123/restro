@@ -380,6 +380,11 @@ const AnalyticsPage = () => {
                       <div className="text-right font-mono shrink-0">
                         <span className="font-bold text-amber-400 block">₹{Number(ch.revenue).toLocaleString('en-IN')}</span>
                         <span className="text-[10px] text-gray-500">Avg ₹{ch.avgOrderValue}</span>
+                        {Number(ch.commission) > 0 && (
+                          <span className="text-[10px] text-emerald-400 block">
+                            Net ₹{Number(ch.netPayout).toLocaleString('en-IN')} (-₹{Number(ch.commission).toLocaleString('en-IN')} comm)
+                          </span>
+                        )}
                       </div>
                     </div>
                   );

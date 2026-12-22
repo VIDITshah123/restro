@@ -5,8 +5,18 @@ import { useAuthStore } from '../../store';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, ShoppingBag, Bike, Utensils, Globe, Plus, Minus,
-  Search, Check, Printer, AlertCircle, Sparkles, ChefHat, Leaf
+  Search, Check, Printer, AlertCircle, Sparkles, ChefHat, Leaf, Ruler, Store
 } from 'lucide-react';
+import {
+  PREP_CHOICES,
+  QUICK_KITCHEN_NOTES,
+  getDishSizes,
+  getDishAddons,
+  getEffectiveUnitPrice,
+  getDisplayBasePrice,
+  computeCustomizedUnitTotals,
+  formatCustomizationNotes
+} from '../../utils/menuCustomization';
 
 const ONLINE_PLATFORMS = ['Zomato', 'Swiggy', 'MagicPin', 'Uber Eats', 'Direct Website', 'Other'];
 
@@ -99,14 +109,21 @@ const triggerThermalKotPrint = ({ orderNumber, kotNumber, tableNumber, items, or
 };
 
 const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'takeaway', preselectedTableId = null }) => {
-  const [orderType, setOrderType] = useState(defaultOrderType); // 'dine_in' | 'takeaway' | 'delivery'
+  const [orderType, setOrderType] = useState(defaultOrderType === 'platform' ? 'takeaway' : defaultOrderType); // 'dine_in' | 'takeaway' | 'delivery'
   const [tables, setTables] = useState([]);
   const [selectedTableId, setSelectedTableId] = useState('');
 
   // Online platform states (only relevant when placing direct takeaway/delivery, NOT table orders)
-  const [isOnline, setIsOnline] = useState(false);
-  const [platformPreset, setPlatformPreset] = useState('Zomato');
+  const [isOnline, setIsOnline] = useState(defaultOrderType === 'platform');
+  const [platformPreset, setPlatformPreset] = useState('Swiggy');
   const [customPlatformNote, setCustomPlatformNote] = useState('');
+  const [platformCommissions, setPlatformCommissions] = useState({
+    Swiggy: 22,
+    Zomato: 22,
+    MagicPin: 15,
+    'Uber Eats': 20
+  });
+  const [commissionRate, setCommissionRate] = useState(22);
 
   // Customer details
   const [customerName, setCustomerName] = useState('');
@@ -127,7 +144,11 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
   // Dish Customization Modal
   const [customizingItem, setCustomizingItem] = useState(null);
-  const [customVariants, setCustomVariants] = useState([]); // Array of selected variant objects
+  const [customSize, setCustomSize] = useState(null);
+  const [customPrepChoice, setCustomPrepChoice] = useState('Regular');
+  const [customExtraTags, setCustomExtraTags] = useState([]);
+  const [customNoMushroom, setCustomNoMushroom] = useState(false);
+  const [customVariants, setCustomVariants] = useState([]); // Array of selected add-on variant objects
   const [customNotes, setCustomNotes] = useState('');
   const [customQty, setCustomQty] = useState(1);
 
@@ -150,6 +171,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
       setPureVeg(nextPureVeg);
       const nextOnlineDelivery = cfgRes?.data?.data?.features?.onlineDelivery !== false;
       setOnlineDeliveryEnabled(nextOnlineDelivery);
+      if (cfgRes?.data?.data?.platformCommissions) {
+        setPlatformCommissions((prev) => ({ ...prev, ...cfgRes.data.data.platformCommissions }));
+      }
       if (!nextOnlineDelivery) {
         setOrderType('dine_in');
         setIsOnline(false);
@@ -203,13 +227,47 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
         setOrderType('dine_in');
         setIsOnline(false);
         setSelectedTableId(preselectedTableId);
+      } else if (defaultOrderType === 'platform') {
+        setOrderType('takeaway');
+        setIsOnline(true);
+        setPlatformPreset('Swiggy');
       } else {
         setOrderType(defaultOrderType);
+        setIsOnline(false);
       }
       setMobileTab('menu');
       fetchInitialData();
     }
   }, [isOpen, defaultOrderType, preselectedTableId, fetchInitialData]);
+
+  const activePricingPlatform = !preselectedTableId && isOnline ? platformPreset : null;
+
+  useEffect(() => {
+    if (!isOnline || preselectedTableId) return;
+    setCommissionRate(Number(platformCommissions?.[platformPreset] ?? 0));
+  }, [platformPreset, isOnline, preselectedTableId, platformCommissions]);
+
+  useEffect(() => {
+    setCart((prev) => {
+      let changed = false;
+      const next = {};
+      for (const [k, entry] of Object.entries(prev)) {
+        const totals = computeCustomizedUnitTotals({
+          item: entry.item,
+          selectedSize: entry.selectedSize || null,
+          selectedAddons: entry.selectedAddons || entry.selectedVariants || [],
+          platform: activePricingPlatform
+        });
+        if (totals.unitPrice !== entry.price || totals.unitCost !== entry.cost_price) {
+          changed = true;
+          next[k] = { ...entry, price: totals.unitPrice, cost_price: totals.unitCost };
+        } else {
+          next[k] = entry;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activePricingPlatform]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -245,8 +303,13 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   }, [menuItems, selectedCategory, searchQuery, pureVeg]);
 
   // Open customization modal
-  const openCustomizer = (item) => {
+  const openCustomizer = (item, presetPrep = 'Regular') => {
+    const sizes = getDishSizes(item);
     setCustomizingItem(item);
+    setCustomSize(sizes.length > 0 ? sizes[0] : null);
+    setCustomPrepChoice(presetPrep);
+    setCustomExtraTags([]);
+    setCustomNoMushroom(false);
     setCustomVariants([]);
     setCustomNotes('');
     setCustomQty(1);
@@ -255,13 +318,30 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
   // Add customized item to cart
   const confirmCustomization = () => {
     if (!customizingItem) return;
-    const addOnPrice = customVariants.reduce((sum, v) => sum + (v.price || 0), 0);
-    const addOnCost = customVariants.reduce((sum, v) => sum + (v.cost_price || 0), 0);
-    const finalPrice = customizingItem.price + addOnPrice;
-    const finalCost = (customizingItem.cost_price || 0) + addOnCost;
+    const totals = computeCustomizedUnitTotals({
+      item: customizingItem,
+      selectedSize: customSize,
+      selectedAddons: customVariants,
+      platform: activePricingPlatform
+    });
 
-    const variantIdKey = customVariants.map(v => v.id).sort().join('-');
-    const cartKey = `${customizingItem.id}_${variantIdKey}_${customNotes.trim()}`;
+    const composedCustomNote = formatCustomizationNotes({
+      selectedSize: null, // kept structured in note builder below
+      prepChoice: customPrepChoice,
+      selectedExtraTags: customExtraTags,
+      noMushroom: customNoMushroom,
+      selectedAddons: [],
+      customNote: customNotes
+    });
+
+    const sizeKey = customSize ? `sz${customSize.id}` : 'nosz';
+    const addonIdKey = customVariants.map(v => v.id).sort().join('-');
+    const cartKey = `${customizingItem.id}_${sizeKey}_${addonIdKey}_${composedCustomNote}`;
+
+    const selectedVariantsForPrint = [
+      ...(customSize ? [customSize] : []),
+      ...customVariants
+    ];
 
     setCart(prev => {
       const current = prev[cartKey];
@@ -271,10 +351,15 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
         [cartKey]: {
           key: cartKey,
           item: customizingItem,
-          selectedVariants: customVariants,
-          notes: customNotes.trim(),
-          price: finalPrice,
-          cost_price: finalCost,
+          selectedSize: customSize,
+          selectedAddons: customVariants,
+          selectedVariants: selectedVariantsForPrint,
+          prepChoice: customPrepChoice,
+          extraTags: customExtraTags,
+          noMushroom: customNoMushroom,
+          notes: composedCustomNote,
+          price: totals.unitPrice,
+          cost_price: totals.unitCost,
           quantity: newQty
         }
       };
@@ -283,28 +368,40 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
     setCustomizingItem(null);
   };
 
-  // Quick add (if item has no variants)
+  // Quick add (opens customizer when sizes or add-ons exist)
   const handleQuickAdd = (item) => {
     if (item.variants && item.variants.length > 0) {
       openCustomizer(item);
       return;
     }
 
-    const cartKey = `${item.id}__`;
+    const totals = computeCustomizedUnitTotals({
+      item,
+      selectedSize: null,
+      selectedAddons: [],
+      platform: activePricingPlatform
+    });
+
+    const cartKey = `${item.id}_nosz__`;
     setCart(prev => {
       const current = prev[cartKey] || {
         key: cartKey,
         item,
+        selectedSize: null,
+        selectedAddons: [],
         selectedVariants: [],
+        prepChoice: 'Regular',
         notes: '',
-        price: item.price,
-        cost_price: item.cost_price || 0,
+        price: totals.unitPrice,
+        cost_price: totals.unitCost,
         quantity: 0
       };
       return {
         ...prev,
         [cartKey]: {
           ...current,
+          price: totals.unitPrice,
+          cost_price: totals.unitCost,
           quantity: current.quantity + 1
         }
       };
@@ -340,6 +437,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
   const cartList = Object.values(cart);
   const cartTotal = cartList.reduce((sum, entry) => sum + (entry.price * entry.quantity), 0);
+  const effectiveCommissionRate = !preselectedTableId && isOnline ? Math.max(0, Math.min(100, Number(commissionRate) || 0)) : 0;
+  const estimatedCommissionAmt = parseFloat(((cartTotal * effectiveCommissionRate) / 100).toFixed(2));
+  const estimatedNetPayout = parseFloat(Math.max(0, cartTotal - estimatedCommissionAmt).toFixed(2));
 
   // Submit order with printKot flag (Task 6)
   const handleOrderSubmission = async ({ printKot = false } = {}) => {
@@ -376,13 +476,18 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
         orderType,
         isOnline: preselectedTableId ? false : isOnline,
         onlinePlatform: finalPlatform,
+        platformCommissionRate: preselectedTableId || !isOnline ? 0 : effectiveCommissionRate,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerAddress: customerAddress.trim(),
         items: cartList.map(entry => {
-          let composedNotes = [];
-          if (entry.selectedVariants && entry.selectedVariants.length > 0) {
-            composedNotes.push(`Add-ons: ${entry.selectedVariants.map(v => v.name).join(', ')}`);
+          const composedNotes = [];
+          if (entry.selectedSize?.name) {
+            composedNotes.push(`Size: ${entry.selectedSize.name}`);
+          }
+          const addonsList = entry.selectedAddons || (entry.selectedVariants || []).filter(v => (v.variant_type || 'addon') !== 'size');
+          if (addonsList.length > 0) {
+            composedNotes.push(`Add-ons: ${addonsList.map(v => v.name).join(', ')}`);
           }
           if (entry.notes) {
             composedNotes.push(entry.notes);
@@ -450,7 +555,7 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.95, opacity: 0, y: 15 }}
           transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-          className="bg-[#0f0f0f] border border-amber-500/20 rounded-none sm:rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.9)] max-w-5xl w-full h-full sm:h-auto sm:max-h-[92vh] flex flex-col overflow-hidden relative"
+          className="bg-[#0f0f0f] border border-amber-500/20 rounded-none sm:rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.9)] max-w-6xl w-full h-full sm:h-[92vh] sm:max-h-[92vh] flex flex-col overflow-hidden relative"
           onClick={e => e.stopPropagation()}
         >
           {/* Header */}
@@ -471,7 +576,9 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
               <p className="text-[10px] sm:text-xs text-gray-500 uppercase tracking-widest mt-0.5 truncate">
                 {preselectedTableId
                   ? 'Table Dining Order (Dine-In)'
-                  : 'Order Dispatch (Dine-In, Takeaway, Delivery)'}
+                  : isOnline
+                    ? `${platformPreset} Delivery App Pricing Active (${effectiveCommissionRate}% Commission)`
+                    : 'Order Dispatch (Dine-In, Takeaway, Delivery & Swiggy / Zomato)'}
               </p>
             </div>
             <button
@@ -576,6 +683,16 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
               {/* Dish List */}
               <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2">
+                {activePricingPlatform && (
+                  <div className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-blue-300 font-bold">
+                      Showing {activePricingPlatform} catalog pricing
+                    </span>
+                    <span className="text-[10px] text-blue-200/80 uppercase font-bold tracking-wider">
+                      Commission {effectiveCommissionRate}%
+                    </span>
+                  </div>
+                )}
                 {loading ? (
                   <div className="py-20 text-center text-gray-500 animate-pulse text-sm">
                     Loading menu dishes...
@@ -585,56 +702,88 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                     No dishes found matching your search.
                   </div>
                 ) : (
-                  filteredMenuItems.map(item => {
-                    const hasVariants = item.variants && item.variants.length > 0;
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {filteredMenuItems.map(item => {
+                    const sizes = getDishSizes(item);
+                    const addons = getDishAddons(item);
+                    const hasVariants = sizes.length > 0 || addons.length > 0;
+                    const displayPrice = getDisplayBasePrice(item, activePricingPlatform);
+                    const storePrice = getDisplayBasePrice(item, null);
+                    const platformDiffers = activePricingPlatform && displayPrice !== storePrice;
                     return (
                       <div
                         key={item.id}
-                        className="p-3 rounded-xl border border-white/5 hover:border-white/10 bg-[#141414] transition-all flex items-center justify-between gap-3"
+                        onClick={() => openCustomizer(item)}
+                        className="p-3 rounded-xl border border-white/10 hover:border-amber-500/35 bg-[#141414] transition-all flex flex-col justify-between gap-2.5 cursor-pointer"
                       >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            {!pureVeg && (
-                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
-                            )}
-                            <h4 className="font-bold text-sm text-gray-100 truncate">{item.name}</h4>
-                            <span className="text-xs text-amber-500/80 font-mono font-bold">₹{item.price}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {!pureVeg && (
+                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
+                              )}
+                              <h4 className="font-bold text-sm text-gray-100 leading-snug line-clamp-2">{item.name}</h4>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span className="text-xs text-amber-400 font-mono font-black">
+                                {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
+                              </span>
+                              {platformDiffers && (
+                                <div className="text-[10px] text-gray-500 line-through font-mono">Store ₹{storePrice}</div>
+                              )}
+                            </div>
                           </div>
                           {item.description && (
-                            <p className="text-xs text-gray-500 truncate mt-0.5">{item.description}</p>
+                            <p className="text-[11px] text-gray-500 line-clamp-1 mt-0.5">{item.description}</p>
                           )}
                           {hasVariants && (
-                            <div className="flex gap-1.5 mt-1.5 flex-wrap">
-                              {item.variants.map(v => (
-                                <span key={v.id} className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20 px-1.5 py-0.5 rounded">
-                                  {v.name} (+₹{v.price})
+                            <div className="flex gap-1 mt-1.5 flex-wrap">
+                              {sizes.map(v => (
+                                <span key={v.id} className="text-[10px] bg-sky-500/10 text-sky-300 border border-sky-500/20 px-1.5 py-0.5 rounded font-medium">
+                                  {v.name} ₹{getEffectiveUnitPrice(v, activePricingPlatform)}
+                                </span>
+                              ))}
+                              {addons.map(v => (
+                                <span key={v.id} className="text-[10px] bg-purple-500/10 text-purple-300 border border-purple-500/20 px-1.5 py-0.5 rounded">
+                                  +{v.name} ₹{getEffectiveUnitPrice(v, activePricingPlatform)}
                                 </span>
                               ))}
                             </div>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openCustomizer(item)}
-                            className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
-                            title="Choose variants & add notes"
-                          >
-                            <Sparkles size={11} className="text-amber-400" />
-                            {hasVariants ? 'Customize' : '+ Note'}
-                          </button>
+                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/5" onClick={e => e.stopPropagation()}>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openCustomizer(item, 'Regular')}
+                              className="px-2 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                              title="Choose size, Jain / Half Jain, add-ons & notes"
+                            >
+                              <Sparkles size={11} className="text-amber-400" />
+                              Customize
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openCustomizer(item, 'Jain')}
+                              className="px-2 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                              title="Customize as Jain"
+                            >
+                              Jain
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() => handleQuickAdd(item)}
-                            className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 rounded-lg text-[11px] font-black uppercase tracking-wider transition-colors flex items-center gap-1 cursor-pointer shrink-0"
                           >
-                            <Plus size={12} /> Add
+                            <Plus size={12} /> {sizes.length > 0 ? 'Size' : 'Add'}
                           </button>
                         </div>
                       </div>
                     );
-                  })
+                  })}
+                  </div>
                 )}
               </div>
 
@@ -679,46 +828,65 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                       {onlineDeliveryEnabled && (
                       <div>
                         <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
-                          Order Type
+                          Order Channel
                         </label>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           <button
                             type="button"
-                            onClick={() => setOrderType('dine_in')}
+                            onClick={() => { setOrderType('dine_in'); setIsOnline(false); }}
                             className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                              orderType === 'dine_in'
+                              orderType === 'dine_in' && !isOnline
                                 ? 'bg-amber-500/20 border-amber-500 text-amber-400 shadow-sm'
                                 : 'bg-[#141414] border-white/5 text-gray-400 hover:text-gray-200'
                             }`}
                           >
-                            <Utensils size={18} />
-                            <span className="text-xs font-bold">Dine-In</span>
+                            <Utensils size={16} />
+                            <span className="text-[11px] font-bold">Dine-In</span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={() => setOrderType('takeaway')}
+                            onClick={() => { setOrderType('takeaway'); setIsOnline(false); }}
                             className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                              orderType === 'takeaway'
+                              orderType === 'takeaway' && !isOnline
                                 ? 'bg-amber-500/20 border-amber-500 text-amber-400 shadow-sm'
                                 : 'bg-[#141414] border-white/5 text-gray-400 hover:text-gray-200'
                             }`}
                           >
-                            <ShoppingBag size={18} />
-                            <span className="text-xs font-bold">Takeaway</span>
+                            <ShoppingBag size={16} />
+                            <span className="text-[11px] font-bold">Takeaway</span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={() => setOrderType('delivery')}
+                            onClick={() => { setOrderType('delivery'); setIsOnline(false); }}
                             className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                              orderType === 'delivery'
+                              orderType === 'delivery' && !isOnline
                                 ? 'bg-amber-500/20 border-amber-500 text-amber-400 shadow-sm'
                                 : 'bg-[#141414] border-white/5 text-gray-400 hover:text-gray-200'
                             }`}
                           >
-                            <Bike size={18} />
-                            <span className="text-xs font-bold">Free Delivery</span>
+                            <Bike size={16} />
+                            <span className="text-[11px] font-bold">Own Delivery</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderType('takeaway');
+                              setIsOnline(true);
+                              if (!['Swiggy', 'Zomato', 'MagicPin', 'Uber Eats'].includes(platformPreset)) {
+                                setPlatformPreset('Swiggy');
+                              }
+                            }}
+                            className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                              isOnline
+                                ? 'bg-blue-500/20 border-blue-500 text-blue-300 shadow-sm'
+                                : 'bg-[#141414] border-white/5 text-gray-400 hover:text-gray-200'
+                            }`}
+                          >
+                            <Globe size={16} />
+                            <span className="text-[11px] font-bold text-center leading-tight">Swiggy / Zomato</span>
                           </button>
                         </div>
                       </div>
@@ -772,16 +940,16 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                         </div>
 
                         {isOnline && (
-                          <div className="pt-2 border-t border-white/5 space-y-2">
+                          <div className="pt-2 border-t border-white/5 space-y-2.5">
                             <div className="grid grid-cols-3 gap-1.5">
                               {ONLINE_PLATFORMS.map(p => (
                                 <button
                                   key={p}
                                   type="button"
                                   onClick={() => setPlatformPreset(p)}
-                                  className={`py-1 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                                  className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                                     platformPreset === p
-                                      ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40 font-bold'
+                                      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold'
                                       : 'bg-white/5 text-gray-400 hover:text-white'
                                   }`}
                                 >
@@ -789,13 +957,43 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                                 </button>
                               ))}
                             </div>
-                            <input
-                              type="text"
-                              placeholder="Channel / Order ID (e.g. #9214)"
-                              value={customPlatformNote}
-                              onChange={e => setCustomPlatformNote(e.target.value)}
-                              className="w-full bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500/50"
-                            />
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Order ID (e.g. #SWG-9214)"
+                                value={customPlatformNote}
+                                onChange={e => setCustomPlatformNote(e.target.value)}
+                                className="bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500/50"
+                              />
+                              <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
+                                <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Comm %</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.5"
+                                  value={commissionRate}
+                                  onChange={e => setCommissionRate(e.target.value)}
+                                  className="w-full bg-transparent text-xs font-bold text-blue-300 outline-none text-right"
+                                />
+                              </div>
+                            </div>
+                            {cartTotal > 0 && (
+                              <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-2.5 text-[11px] space-y-1">
+                                <div className="flex justify-between text-gray-300">
+                                  <span>{platformPreset} Customer Bill</span>
+                                  <span className="font-mono font-bold">₹{cartTotal.toFixed(2)}</span>
+                                </div>
+                                <div className="flex justify-between text-rose-300">
+                                  <span>Platform Commission ({effectiveCommissionRate}%)</span>
+                                  <span className="font-mono font-bold">-₹{estimatedCommissionAmt.toFixed(2)}</span>
+                                </div>
+                                <div className="flex justify-between text-emerald-300 font-black pt-1 border-t border-blue-500/20">
+                                  <span>Net Store Payout</span>
+                                  <span className="font-mono">₹{estimatedNetPayout.toFixed(2)}</span>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -871,9 +1069,14 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                                   )}
                                   <span className="text-xs font-bold text-gray-200 truncate">{entry.item.name}</span>
                                 </div>
-                                {entry.selectedVariants && entry.selectedVariants.length > 0 && (
+                                {entry.selectedSize && (
+                                  <div className="text-[10px] text-sky-400 font-semibold pl-3.5">
+                                    Size: {entry.selectedSize.name}
+                                  </div>
+                                )}
+                                {(entry.selectedAddons?.length > 0 || (entry.selectedVariants && entry.selectedVariants.some(v => (v.variant_type || 'addon') !== 'size'))) && (
                                   <div className="text-[10px] text-purple-400 font-medium pl-3.5">
-                                    + {entry.selectedVariants.map(v => v.name).join(', ')}
+                                    + {(entry.selectedAddons || entry.selectedVariants.filter(v => (v.variant_type || 'addon') !== 'size')).map(v => v.name).join(', ')}
                                   </div>
                                 )}
                               </div>
@@ -929,9 +1132,18 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
                 {/* Modal Footer — stacked neatly so action buttons never clip on any width */}
                 <div className="p-3.5 sm:p-4 border-t border-white/10 bg-[#121212] flex flex-col gap-3 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold">Order Subtotal</span>
-                    <span className="text-xl sm:text-2xl font-black text-amber-500 font-mono">₹{cartTotal}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold block">
+                        {isOnline && !preselectedTableId ? `${platformPreset} Order Total` : 'Order Subtotal'}
+                      </span>
+                      {isOnline && !preselectedTableId && cartTotal > 0 && (
+                        <span className="text-[10px] text-emerald-400 font-bold">
+                          Net Payout after {effectiveCommissionRate}% comm: ₹{estimatedNetPayout.toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xl sm:text-2xl font-black text-amber-500 font-mono">₹{cartTotal.toFixed(2)}</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
@@ -963,24 +1175,61 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
 
           </div>
 
-          {/* Dish Customization Pop-up Dialog (Task 3) */}
+          {/* Dish Customization Pop-up Dialog */}
           <AnimatePresence>
-            {customizingItem && (
+            {customizingItem && (() => {
+              const sizes = getDishSizes(customizingItem);
+              const addons = getDishAddons(customizingItem);
+              let parsedTags = [];
+              try {
+                parsedTags = customizingItem.tags
+                  ? (typeof customizingItem.tags === 'string' ? JSON.parse(customizingItem.tags) : customizingItem.tags)
+                  : [];
+              } catch {
+                parsedTags = [];
+              }
+              const extraTags = (Array.isArray(parsedTags) ? parsedTags : []).filter(t => {
+                const low = String(t).trim().toLowerCase();
+                if (['regular', 'jain', 'half jain'].includes(low)) return false;
+                if (pureVeg && (low === 'non veg' || low === 'non-veg' || low === 'egg')) return false;
+                return true;
+              });
+              const hasMushroom = customizingItem.name?.toLowerCase().includes('mushroom') || customizingItem.description?.toLowerCase().includes('mushroom');
+              const totals = computeCustomizedUnitTotals({
+                item: customizingItem,
+                selectedSize: customSize,
+                selectedAddons: customVariants,
+                platform: activePricingPlatform
+              });
+
+              const toggleQuickNote = (noteText) => {
+                const parts = customNotes
+                  .split(',')
+                  .map(s => s.trim())
+                  .filter(Boolean);
+                const exists = parts.some(p => p.toLowerCase() === noteText.toLowerCase());
+                const next = exists
+                  ? parts.filter(p => p.toLowerCase() !== noteText.toLowerCase())
+                  : [...parts, noteText];
+                setCustomNotes(next.join(', '));
+              };
+
+              return (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="absolute inset-0 bg-black/80 backdrop-blur-md z-60 flex items-center justify-center p-4"
+                className="absolute inset-0 bg-black/80 backdrop-blur-md z-60 flex items-end sm:items-center justify-center p-0 sm:p-4"
                 onClick={() => setCustomizingItem(null)}
               >
                 <motion.div
-                  initial={{ scale: 0.9, opacity: 0, y: 15 }}
+                  initial={{ scale: 0.94, opacity: 0, y: 20 }}
                   animate={{ scale: 1, opacity: 1, y: 0 }}
-                  exit={{ scale: 0.9, opacity: 0, y: 15 }}
-                  className="bg-[#141414] border border-amber-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4"
+                  exit={{ scale: 0.94, opacity: 0, y: 20 }}
+                  className="bg-[#141414] border border-amber-500/30 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 max-w-lg w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
                   onClick={e => e.stopPropagation()}
                 >
-                  <div className="flex justify-between items-start border-b border-white/5 pb-3">
+                  <div className="flex justify-between items-start border-b border-white/10 pb-3 shrink-0">
                     <div>
                       <div className="flex items-center gap-2">
                         {!pureVeg && (
@@ -988,76 +1237,184 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                         )}
                         <h3 className="font-serif font-black text-base text-gray-100">{customizingItem.name}</h3>
                       </div>
-                      <p className="text-xs text-amber-500/80 font-mono mt-0.5">Base Price: ₹{customizingItem.price}</p>
+                      <p className="text-xs text-amber-400/90 font-mono mt-0.5">
+                        {activePricingPlatform ? `${activePricingPlatform} Price` : 'Store Price'}: ₹{totals.basePrice}
+                      </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setCustomizingItem(null)}
-                      className="text-gray-500 hover:text-white"
+                      className="text-gray-400 hover:text-white bg-white/5 rounded-full p-1.5"
                     >
                       <X size={16} />
                     </button>
                   </div>
 
-                  {/* Variants / Add-ons Checklist */}
-                  {customizingItem.variants && customizingItem.variants.length > 0 ? (
+                  <div className="overflow-y-auto flex-1 py-4 space-y-4 pr-1">
+                    {/* Step 1: Sizes */}
+                    {sizes.length > 0 && (
+                      <div>
+                        <label className="text-[11px] font-bold text-sky-300 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                          <Ruler size={13} /> Select Size (Required)
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {sizes.map(sz => {
+                            const selected = customSize?.id === sz.id;
+                            const szPrice = getEffectiveUnitPrice(sz, activePricingPlatform);
+                            return (
+                              <button
+                                key={sz.id}
+                                type="button"
+                                onClick={() => setCustomSize(sz)}
+                                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                  selected
+                                    ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-sm'
+                                    : 'bg-[#1a1a1a] border-white/10 text-gray-300 hover:border-white/25'
+                                }`}
+                              >
+                                <div className="text-xs font-bold">{sz.name}</div>
+                                <div className="text-xs font-mono font-black text-amber-400 mt-0.5">₹{szPrice}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Step 2: Prep Preference (Regular / Jain / Half Jain) */}
                     <div>
                       <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
-                        Choose Variants & Add-ons
+                        Preparation / Dietary Style
                       </label>
-                      <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                        {customizingItem.variants.map(v => {
-                          const isSelected = customVariants.some(cv => cv.id === v.id);
+                      <div className="flex flex-wrap gap-2">
+                        {PREP_CHOICES.map(choice => {
+                          const selected = customPrepChoice === choice;
                           return (
                             <button
-                              key={v.id}
+                              key={choice}
                               type="button"
-                              onClick={() => {
-                                setCustomVariants(prev => {
-                                  const exists = prev.some(cv => cv.id === v.id);
-                                  return exists ? prev.filter(cv => cv.id !== v.id) : [...prev, v];
-                                });
-                              }}
-                              className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-amber-500/15 border-amber-500 text-amber-300'
-                                  : 'bg-[#1a1a1a] border-white/5 text-gray-300 hover:border-white/15'
+                              onClick={() => setCustomPrepChoice(choice)}
+                              className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                selected
+                                  ? choice === 'Regular'
+                                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                    : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                  : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
                               }`}
                             >
-                              <span className="font-medium">{v.name}</span>
-                              <span className="font-mono font-bold text-amber-400">+₹{v.price}</span>
+                              {choice}
+                            </button>
+                          );
+                        })}
+                        {extraTags.map(tag => {
+                          const selected = customExtraTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setCustomExtraTags(prev => selected ? prev.filter(t => t !== tag) : [...prev, tag])}
+                              className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                selected
+                                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                  : 'bg-[#1a1a1a] border-white/10 text-gray-400 hover:text-gray-200'
+                              }`}
+                            >
+                              {tag}
                             </button>
                           );
                         })}
                       </div>
+                      {hasMushroom && (
+                        <label className="flex items-center gap-2 mt-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={customNoMushroom}
+                            onChange={e => setCustomNoMushroom(e.target.checked)}
+                            className="accent-amber-500"
+                          />
+                          <span className="text-xs font-semibold text-gray-300">Without Mushroom</span>
+                        </label>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-xs text-gray-500 italic">No variants configured for this dish. You can add special instructions below.</p>
-                  )}
 
-                  {/* Special Note */}
-                  <div>
-                    <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
-                      Special Note / Instructions
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Less spicy, no coriander, extra hot..."
-                      value={customNotes}
-                      onChange={e => setCustomNotes(e.target.value)}
-                      className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-200 outline-none focus:border-amber-500/50"
-                    />
+                    {/* Step 3: Add-ons */}
+                    {addons.length > 0 && (
+                      <div>
+                        <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
+                          Add-ons / Extras
+                        </label>
+                        <div className="space-y-1.5">
+                          {addons.map(v => {
+                            const isSelected = customVariants.some(cv => cv.id === v.id);
+                            const vPrice = getEffectiveUnitPrice(v, activePricingPlatform);
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => {
+                                  setCustomVariants(prev => {
+                                    const exists = prev.some(cv => cv.id === v.id);
+                                    return exists ? prev.filter(cv => cv.id !== v.id) : [...prev, v];
+                                  });
+                                }}
+                                className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-amber-500/15 border-amber-500 text-amber-300'
+                                    : 'bg-[#1a1a1a] border-white/10 text-gray-300 hover:border-white/20'
+                                }`}
+                              >
+                                <span className="font-medium">{v.name}</span>
+                                <span className="font-mono font-bold text-amber-400">+₹{vPrice}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Step 4: Quick Kitchen Notes & Custom Instructions */}
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
+                        Special Note / Kitchen Instructions
+                      </label>
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {QUICK_KITCHEN_NOTES.map(qn => {
+                          const active = customNotes.toLowerCase().includes(qn.toLowerCase());
+                          return (
+                            <button
+                              key={qn}
+                              type="button"
+                              onClick={() => toggleQuickNote(qn)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                                  : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'
+                              }`}
+                            >
+                              {qn}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Any other note (e.g. no coriander, butter on side)..."
+                        value={customNotes}
+                        onChange={e => setCustomNotes(e.target.value)}
+                        className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-200 outline-none focus:border-amber-500/50"
+                      />
+                    </div>
                   </div>
 
                   {/* Quantity & Confirm */}
-                  <div className="flex items-center justify-between pt-2 border-t border-white/5 gap-3">
+                  <div className="flex items-center justify-between pt-3 border-t border-white/10 gap-3 shrink-0">
                     <div className="flex items-center bg-[#1a1a1a] border border-white/10 rounded-xl p-1">
                       <button
                         type="button"
                         onClick={() => setCustomQty(q => Math.max(1, q - 1))}
-                        className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-white"
+                        className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-white"
                       >
-                        <Minus size={13} />
+                        <Minus size={14} />
                       </button>
                       <span className="w-8 text-center text-sm font-bold text-amber-400 font-mono">
                         {customQty}
@@ -1065,23 +1422,24 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                       <button
                         type="button"
                         onClick={() => setCustomQty(q => q + 1)}
-                        className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-white"
+                        className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-white"
                       >
-                        <Plus size={13} />
+                        <Plus size={14} />
                       </button>
                     </div>
 
                     <button
                       type="button"
                       onClick={confirmCustomization}
-                      className="flex-1 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-[0_0_15px_rgba(245,158,11,0.25)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] cursor-pointer"
+                      className="flex-1 py-3 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-[0_0_15px_rgba(245,158,11,0.25)] hover:shadow-[0_0_20px_rgba(245,158,11,0.35)] cursor-pointer"
                     >
-                      Add (₹{(customizingItem.price + customVariants.reduce((s, v) => s + (v.price || 0), 0)) * customQty})
+                      Add to Order · ₹{(totals.unitPrice * customQty).toFixed(2)}
                     </button>
                   </div>
                 </motion.div>
               </motion.div>
-            )}
+              );
+            })()}
           </AnimatePresence>
 
         </motion.div>

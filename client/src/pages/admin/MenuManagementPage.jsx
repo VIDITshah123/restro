@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import api from '../../api';
-import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle } from 'lucide-react';
+import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle, Palette, Eye, EyeOff, Truck, Ruler } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { MENU_THEME_LIST, getMenuTheme } from '../../utils/menuThemes';
+import { getDishSizes, getDishAddons } from '../../utils/menuCustomization';
 
 const MenuManagementPage = () => {
   const outletContext = useOutletContext() || {};
@@ -18,7 +20,24 @@ const MenuManagementPage = () => {
   const [editingItem, setEditingItem] = useState(null);
   const [variantPanelItem, setVariantPanelItem] = useState(null);
   const [variants, setVariants] = useState([]);
-  const [variantForm, setVariantForm] = useState({ name: '', price: '', cost_price: '' });
+  const [variantForm, setVariantForm] = useState({
+    name: '',
+    variant_type: 'addon',
+    price: '',
+    swiggy_price: '',
+    zomato_price: '',
+    cost_price: ''
+  });
+  const [isDesignModalOpen, setIsDesignModalOpen] = useState(false);
+  const [menuShowPhotos, setMenuShowPhotos] = useState(true);
+  const [menuTheme, setMenuTheme] = useState('midnight_gold');
+  const [platformCommissions, setPlatformCommissions] = useState({
+    Swiggy: 22,
+    Zomato: 22,
+    MagicPin: 15,
+    'Uber Eats': 20
+  });
+  const [savingDesign, setSavingDesign] = useState(false);
   const [sortOption, setSortOption] = useState('Default');
   const [showComboBuilder, setShowComboBuilder] = useState(false);
   // comboSelections: { [menuItemId]: { selected: bool, variantIds: Set<number> } }
@@ -34,6 +53,8 @@ const MenuManagementPage = () => {
     name: '',
     description: '',
     price: '',
+    swiggy_price: '',
+    zomato_price: '',
     cost_price: '',
     category: '',
     image_url: '',
@@ -77,9 +98,29 @@ const MenuManagementPage = () => {
     }
   }, [outletContext.pureVeg]);
 
+  const fetchDesignSettings = useCallback(async () => {
+    try {
+      const res = await api.get('/settings');
+      const data = res.data?.data;
+      if (data) {
+        if (data.menuShowPhotos !== undefined) setMenuShowPhotos(Boolean(data.menuShowPhotos));
+        if (data.menuTheme) setMenuTheme(data.menuTheme);
+        if (data.platformCommissions && typeof data.platformCommissions === 'object') {
+          setPlatformCommissions((prev) => ({ ...prev, ...data.platformCommissions }));
+        }
+      }
+    } catch (err) {
+      console.error('Error loading menu design settings:', err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchMenu();
   }, [pureVeg]);
+
+  useEffect(() => {
+    fetchDesignSettings();
+  }, [fetchDesignSettings]);
 
   useEffect(() => {
     const handleConfigUpdate = (e) => {
@@ -179,6 +220,8 @@ const MenuManagementPage = () => {
         name: item.name,
         description: item.description || '',
         price: item.price,
+        swiggy_price: item.swiggy_price ?? '',
+        zomato_price: item.zomato_price ?? '',
         cost_price: item.cost_price || '',
         category: item.category,
         image_url: item.image_url || '',
@@ -194,7 +237,7 @@ const MenuManagementPage = () => {
     } else {
       setEditingItem(null);
       setFormData({
-        name: '', description: '', price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_available: 1, tags: []
+        name: '', description: '', price: '', swiggy_price: '', zomato_price: '', cost_price: '', category: isCombo ? 'Combo Meals' : '', image_url: '', is_veg: 1, is_available: 1, tags: []
       });
       setImagePreview(null);
       setComboSelections({});
@@ -284,20 +327,40 @@ const MenuManagementPage = () => {
 
   const openVariantPanel = async (item) => {
     setVariantPanelItem(item);
-    setVariantForm({ name: '', price: '', cost_price: '' });
+    setVariantForm({
+      name: '',
+      variant_type: 'size',
+      price: '',
+      swiggy_price: '',
+      zomato_price: '',
+      cost_price: ''
+    });
     const res = await api.get(`/menu/${item.id}/variants`);
-    setVariants(res.data.data);
+    setVariants(res.data.data || []);
   };
 
   const addVariant = async (e) => {
     e.preventDefault();
     try {
-      await api.post(`/menu/${variantPanelItem.id}/variants`, variantForm);
+      await api.post(`/menu/${variantPanelItem.id}/variants`, {
+        ...variantForm,
+        swiggy_price: variantForm.swiggy_price === '' ? null : Number(variantForm.swiggy_price),
+        zomato_price: variantForm.zomato_price === '' ? null : Number(variantForm.zomato_price),
+        cost_price: variantForm.cost_price === '' ? 0 : Number(variantForm.cost_price)
+      });
       const res = await api.get(`/menu/${variantPanelItem.id}/variants`);
-      setVariants(res.data.data);
-      setVariantForm({ name: '', price: '', cost_price: '' });
+      setVariants(res.data.data || []);
+      setVariantForm((prev) => ({
+        ...prev,
+        name: '',
+        price: '',
+        swiggy_price: '',
+        zomato_price: '',
+        cost_price: ''
+      }));
+      fetchMenu();
     } catch (err) {
-      alert('Error adding variant');
+      alert(err.response?.data?.message || 'Error adding size/add-on');
     }
   };
 
@@ -305,8 +368,25 @@ const MenuManagementPage = () => {
     try {
       await api.delete(`/menu/${variantPanelItem.id}/variants/${variantId}`);
       setVariants(prev => prev.filter(v => v.id !== variantId));
+      fetchMenu();
     } catch (err) {
       alert('Error deleting variant');
+    }
+  };
+
+  const saveDesignSettings = async () => {
+    setSavingDesign(true);
+    try {
+      await api.put('/settings', {
+        menuShowPhotos,
+        menuTheme,
+        platformCommissions
+      });
+      setIsDesignModalOpen(false);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to save menu design settings');
+    } finally {
+      setSavingDesign(false);
     }
   };
 
@@ -505,6 +585,17 @@ const MenuManagementPage = () => {
           </button>
           <button
             type="button"
+            onClick={() => setIsDesignModalOpen(true)}
+            className="flex items-center gap-2 bg-violet-500/10 border border-violet-500/25 text-violet-300 hover:bg-violet-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all"
+          >
+            <Palette size={15} />
+            <span>Menu Design & Photos</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-gray-300">
+              {getMenuTheme(menuTheme).name} · {menuShowPhotos ? 'Photos On' : 'No Photos'}
+            </span>
+          </button>
+          <button
+            type="button"
             disabled={maxMenuLimit !== null && (usedMenuCount ?? menu.length) >= maxMenuLimit}
             onClick={() => handleOpenModal(null, true)}
             className="bg-amber-500/10 border border-amber-500/20 text-amber-400 hover:bg-amber-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed">
@@ -600,9 +691,37 @@ const MenuManagementPage = () => {
           <tbody className="divide-y divide-white/5">
             {sortedMenu.map(item => (
               <tr key={item.id} className="hover:bg-white/[0.02] transition-colors">
-                <td className="px-5 py-4 font-bold text-gray-200">{item.name}</td>
+                <td className="px-5 py-4 font-bold text-gray-200">
+                  <div>{item.name}</div>
+                  {((getDishSizes(item).length > 0) || (getDishAddons(item).length > 0)) && (
+                    <div className="flex flex-wrap gap-1.5 mt-1">
+                      {getDishSizes(item).length > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/20 text-sky-300 font-semibold">
+                          {getDishSizes(item).length} size{getDishSizes(item).length !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {getDishAddons(item).length > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 border border-purple-500/20 text-purple-300 font-semibold">
+                          {getDishAddons(item).length} add-on{getDishAddons(item).length !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </td>
                 <td className="px-5 py-4 text-sm text-gray-500">{item.category}</td>
-                <td className="px-5 py-4 font-black text-amber-500">₹{item.price}</td>
+                <td className="px-5 py-4">
+                  <div className="font-black text-amber-500">₹{item.price}</div>
+                  {(Number(item.swiggy_price) > 0 || Number(item.zomato_price) > 0) && (
+                    <div className="flex flex-wrap gap-1.5 mt-1 text-[10px] font-bold">
+                      {Number(item.swiggy_price) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-300 border border-orange-500/20">Swiggy ₹{item.swiggy_price}</span>
+                      )}
+                      {Number(item.zomato_price) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20">Zomato ₹{item.zomato_price}</span>
+                      )}
+                    </div>
+                  )}
+                </td>
                 <td className="px-5 py-4">
                   {Number(item.cost_price) > 0 ? (
                     <span className="font-mono text-sm font-bold text-emerald-400">₹{item.cost_price}</span>
@@ -641,7 +760,7 @@ const MenuManagementPage = () => {
                 </td>
                 <td className="px-5 py-4 text-right">
                   <div className="flex items-center justify-end gap-2">
-                    <button onClick={() => openVariantPanel(item)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20 transition-all">Add-ons</button>
+                    <button onClick={() => openVariantPanel(item)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20 transition-all">Sizes & Add-ons</button>
                     <button onClick={() => handleOpenModal(item)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20 transition-all">Edit</button>
                     <button onClick={() => handleDelete(item.id)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500/20 transition-all">Delete</button>
                   </div>
@@ -653,39 +772,143 @@ const MenuManagementPage = () => {
         </div>
       </div>
 
-      {/* Variant Management Panel */}
+      {/* Sizes & Add-ons Management Panel */}
       {variantPanelItem && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_40px_rgba(0,0,0,0.8)] w-full max-w-md">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_40px_rgba(0,0,0,0.8)] w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="flex justify-between items-start px-6 py-5 border-b border-white/10">
               <div>
-                <h2 className="text-lg font-serif font-black text-gray-100">Add-ons: {variantPanelItem.name}</h2>
-                <p className="text-xs text-amber-500/60 mt-1 uppercase tracking-widest">Base price: ₹{variantPanelItem.price}</p>
+                <h2 className="text-lg font-serif font-black text-gray-100">Sizes & Add-ons: {variantPanelItem.name}</h2>
+                <p className="text-xs text-amber-500/70 mt-1 uppercase tracking-widest">Store base price: ₹{variantPanelItem.price}</p>
               </div>
               <button onClick={() => setVariantPanelItem(null)} className="text-gray-600 hover:text-gray-300 bg-white/5 rounded-full p-1.5 transition-colors">
                 <X size={15} />
               </button>
             </div>
-            <div className="p-6 space-y-2 mb-2">
-              {variants.length === 0 && <p className="text-gray-600 text-sm italic">No add-ons yet.</p>}
-              {variants.map(v => (
-                <div key={v.id} className="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-2.5">
-                  <span className="font-medium text-sm text-gray-300">{v.name}</span>
-                  <div className="flex items-center gap-4">
-                    <div className="flex flex-col text-right">
-                      <span className="font-black text-amber-500 text-sm">{v.price > 0 ? `+₹${v.price}` : `-₹${Math.abs(v.price)}`}</span>
-                      <span className="text-[10px] text-gray-500 font-bold">Cost: ₹{v.cost_price || 0}</span>
-                    </div>
-                    <button onClick={() => deleteVariant(v.id)} className="text-red-400/70 hover:text-red-400 text-xs font-bold transition-colors">Remove</button>
-                  </div>
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              <div>
+                <div className="flex items-center gap-2 mb-2">
+                  <Ruler size={14} className="text-sky-400" />
+                  <h3 className="text-xs font-black uppercase tracking-widest text-sky-300">Sizes (Customer picks 1 · Full Price)</h3>
                 </div>
-              ))}
+                {variants.filter(v => (v.variant_type || 'addon') === 'size').length === 0 ? (
+                  <p className="text-gray-600 text-xs italic bg-white/[0.02] border border-white/5 rounded-xl px-3 py-2.5">
+                    No sizes set (e.g. 8 inch, 10 inch, 14 inch). Add sizes below if portion/inch pricing applies.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {variants.filter(v => (v.variant_type || 'addon') === 'size').map(v => (
+                      <div key={v.id} className="flex items-center justify-between bg-sky-500/5 border border-sky-500/20 rounded-xl px-4 py-2.5">
+                        <div>
+                          <span className="font-bold text-sm text-gray-200">{v.name}</span>
+                          <div className="flex flex-wrap gap-2 mt-0.5 text-[10px] text-gray-400 font-semibold">
+                            <span>Cost: ₹{v.cost_price || 0}</span>
+                            {Number(v.swiggy_price) > 0 && <span className="text-orange-300">Swiggy ₹{v.swiggy_price}</span>}
+                            {Number(v.zomato_price) > 0 && <span className="text-rose-300">Zomato ₹{v.zomato_price}</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-sky-300 text-sm">₹{v.price}</span>
+                          <button onClick={() => deleteVariant(v.id)} className="text-red-400/70 hover:text-red-400 text-xs font-bold transition-colors">Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-widest text-purple-300 mb-2">Add-ons (Optional Extras · +₹)</h3>
+                {variants.filter(v => (v.variant_type || 'addon') !== 'size').length === 0 ? (
+                  <p className="text-gray-600 text-xs italic bg-white/[0.02] border border-white/5 rounded-xl px-3 py-2.5">No add-ons yet (e.g. Extra Cheese, Olives).</p>
+                ) : (
+                  <div className="space-y-2">
+                    {variants.filter(v => (v.variant_type || 'addon') !== 'size').map(v => (
+                      <div key={v.id} className="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-4 py-2.5">
+                        <div>
+                          <span className="font-bold text-sm text-gray-200">{v.name}</span>
+                          <div className="flex flex-wrap gap-2 mt-0.5 text-[10px] text-gray-400 font-semibold">
+                            <span>Cost: ₹{v.cost_price || 0}</span>
+                            {Number(v.swiggy_price) > 0 && <span className="text-orange-300">Swiggy +₹{v.swiggy_price}</span>}
+                            {Number(v.zomato_price) > 0 && <span className="text-rose-300">Zomato +₹{v.zomato_price}</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-amber-400 text-sm">{v.price >= 0 ? `+₹${v.price}` : `-₹${Math.abs(v.price)}`}</span>
+                          <button onClick={() => deleteVariant(v.id)} className="text-red-400/70 hover:text-red-400 text-xs font-bold transition-colors">Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-            <form onSubmit={addVariant} className="border-t border-white/10 p-4 flex gap-2">
-              <input required type="text" placeholder="Add-on name" value={variantForm.name} onChange={e => setVariantForm({ ...variantForm, name: e.target.value })} className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600" />
-              <input required type="number" placeholder="Sell ₹" value={variantForm.price} onChange={e => setVariantForm({ ...variantForm, price: e.target.value })} className="w-20 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50" />
-              <input type="number" placeholder="Cost ₹" value={variantForm.cost_price} onChange={e => setVariantForm({ ...variantForm, cost_price: e.target.value })} className="w-20 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50" />
-              <button type="submit" className="bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-4 py-2 rounded-xl text-sm">Add</button>
+
+            <form onSubmit={addVariant} className="border-t border-white/10 p-4 space-y-2.5 bg-[#121212]">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'size' }))}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'size' ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
+                >
+                  Size (e.g. 8 inch, Medium)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVariantForm(prev => ({ ...prev, variant_type: 'addon' }))}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${variantForm.variant_type === 'addon' ? 'bg-purple-500/20 border-purple-400 text-purple-300' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'}`}
+                >
+                  Add-on (e.g. Extra Cheese)
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <input
+                  required
+                  type="text"
+                  placeholder={variantForm.variant_type === 'size' ? 'Size name (8 inch)' : 'Add-on name'}
+                  value={variantForm.name}
+                  onChange={e => setVariantForm({ ...variantForm, name: e.target.value })}
+                  className="col-span-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600"
+                />
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  placeholder={variantForm.variant_type === 'size' ? 'Store ₹' : '+₹ Sell'}
+                  value={variantForm.price}
+                  onChange={e => setVariantForm({ ...variantForm, price: e.target.value })}
+                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Swiggy ₹"
+                  value={variantForm.swiggy_price}
+                  onChange={e => setVariantForm({ ...variantForm, swiggy_price: e.target.value })}
+                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-orange-200 outline-none focus:ring-1 focus:ring-orange-500/50 placeholder:text-gray-600"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Zomato ₹"
+                  value={variantForm.zomato_price}
+                  onChange={e => setVariantForm({ ...variantForm, zomato_price: e.target.value })}
+                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-rose-200 outline-none focus:ring-1 focus:ring-rose-500/50 placeholder:text-gray-600"
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Cost price ₹ (Optional)"
+                  value={variantForm.cost_price}
+                  onChange={e => setVariantForm({ ...variantForm, cost_price: e.target.value })}
+                  className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-200 outline-none focus:ring-1 focus:ring-amber-500/50 placeholder:text-gray-600"
+                />
+                <button type="submit" className="bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black px-5 py-2 rounded-xl text-sm">
+                  + Add {variantForm.variant_type === 'size' ? 'Size' : 'Add-on'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
@@ -717,7 +940,7 @@ const MenuManagementPage = () => {
                 </div>
               )}
               <div className={`grid grid-cols-1 ${showComboBuilder ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
-                <div><label className={labelCls}>Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
+                <div><label className={labelCls}>Store Sell Price (₹)</label><input required type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className={inputCls} /></div>
                 <div>
                   <label className={labelCls}>Cost Price (₹) <span className="text-[10px] text-gray-600 normal-case font-normal">(Optional)</span></label>
                   <input type="number" min="0" step="0.01" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} className={inputCls} placeholder="Optional (needed for Profit Reports)" readOnly={showComboBuilder} />
@@ -729,6 +952,32 @@ const MenuManagementPage = () => {
                     <datalist id="categories">{categories.map(c => <option key={c} value={c} />)}</datalist>
                   </div>
                 )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white/[0.02] border border-white/10 rounded-xl p-3">
+                <div>
+                  <label className={labelCls}>Swiggy Price (₹) <span className="text-[10px] text-gray-500 normal-case font-normal">(Optional override)</span></label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={formData.swiggy_price}
+                    onChange={e => setFormData({ ...formData, swiggy_price: e.target.value })}
+                    className={inputCls}
+                    placeholder={formData.price ? `Defaults to ₹${formData.price}` : 'Auto falls back to store price'}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Zomato Price (₹) <span className="text-[10px] text-gray-500 normal-case font-normal">(Optional override)</span></label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={formData.zomato_price}
+                    onChange={e => setFormData({ ...formData, zomato_price: e.target.value })}
+                    className={inputCls}
+                    placeholder={formData.price ? `Defaults to ₹${formData.price}` : 'Auto falls back to store price'}
+                  />
+                </div>
               </div>
               <div>
                 <label className={labelCls}>Description</label>
@@ -916,6 +1165,133 @@ const MenuManagementPage = () => {
             <div className="flex justify-end gap-3 border-t border-white/10 px-6 py-4">
               <button onClick={() => setIsCategoryModalOpen(false)} className="px-5 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 rounded-xl font-medium text-sm transition-all">Cancel</button>
               <button onClick={saveCategoryOrder} className="px-5 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black rounded-xl text-sm uppercase tracking-wider transition-all">Save Order</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Menu Design, Photo Visibility & Delivery App Commission Settings */}
+      {isDesignModalOpen && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setIsDesignModalOpen(false)}>
+          <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.85)] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-center px-6 py-5 border-b border-white/10">
+              <div>
+                <h2 className="text-xl font-serif font-black text-gray-100 flex items-center gap-2">
+                  <Palette size={20} className="text-violet-400" />
+                  <span>Menu Design, Photos & Delivery Apps</span>
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">Updates Customer QR Menu appearance instantly across all devices.</p>
+              </div>
+              <button onClick={() => setIsDesignModalOpen(false)} className="text-gray-600 hover:text-gray-300 bg-white/5 rounded-full p-1.5 transition-colors">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-6 overflow-y-auto flex-1">
+              {/* Photo Visibility Toggle */}
+              <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className={`p-2.5 rounded-xl border ${menuShowPhotos ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/15 border-amber-500/30 text-amber-400'}`}>
+                    {menuShowPhotos ? <Eye size={18} /> : <EyeOff size={18} />}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-100 text-sm">Customer Menu Dish Photos</h3>
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      {menuShowPhotos
+                        ? 'Showing 2×2 visual food photo cards with prices & quick Add buttons.'
+                        : 'Clean photo-free typographic 2×2 cards — ideal when dishes do not have photos yet.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex rounded-xl bg-black/50 border border-white/10 p-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMenuShowPhotos(true)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${menuShowPhotos ? 'bg-amber-500 text-black' : 'text-gray-400 hover:text-gray-200'}`}
+                  >
+                    With Photos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMenuShowPhotos(false)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${!menuShowPhotos ? 'bg-amber-500 text-black' : 'text-gray-400 hover:text-gray-200'}`}
+                  >
+                    Without Photos
+                  </button>
+                </div>
+              </div>
+
+              {/* 3 Selectable Menu Themes */}
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Choose Customer Menu Theme</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {MENU_THEME_LIST.map((t) => {
+                    const selected = menuTheme === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setMenuTheme(t.id)}
+                        className={`text-left rounded-2xl p-4 border transition-all ${
+                          selected
+                            ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/40'
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-3">
+                          <div className="flex items-center gap-1.5">
+                            {t.swatches.map((hex) => (
+                              <span key={hex} className="w-4 h-4 rounded-full border border-white/20" style={{ backgroundColor: hex }} />
+                            ))}
+                          </div>
+                          {selected && <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-black">Active</span>}
+                        </div>
+                        <p className="font-bold text-sm text-gray-100">{t.name}</p>
+                        <p className="text-xs text-gray-400 mt-1 leading-snug">{t.tagline}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Platform Commission % Defaults */}
+              <div>
+                <div className="flex items-center gap-2 mb-3">
+                  <Truck size={14} className="text-orange-400" />
+                  <h3 className="text-xs font-black uppercase tracking-widest text-gray-400">Default Delivery App Commission (%)</h3>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {['Swiggy', 'Zomato', 'MagicPin', 'Uber Eats'].map((plat) => (
+                    <div key={plat} className="bg-white/[0.03] border border-white/10 rounded-xl p-3">
+                      <label className="text-[11px] font-bold text-gray-400 block mb-1.5">{plat} %</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={platformCommissions[plat] ?? 0}
+                        onChange={(e) => setPlatformCommissions(prev => ({ ...prev, [plat]: Number(e.target.value) || 0 }))}
+                        className="w-full bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 text-sm font-bold text-amber-400 outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-gray-500 mt-2">
+                  Used automatically when placing Swiggy / Zomato orders in Admin & Waiter POS to compute Commission & Net Store Payout.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-white/10 px-6 py-4 bg-[#0b0b0b]">
+              <button onClick={() => setIsDesignModalOpen(false)} className="px-5 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-gray-200 rounded-xl font-medium text-sm transition-all">Cancel</button>
+              <button
+                type="button"
+                disabled={savingDesign}
+                onClick={saveDesignSettings}
+                className="px-6 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black rounded-xl text-sm uppercase tracking-wider transition-all disabled:opacity-50"
+              >
+                {savingDesign ? 'Saving...' : 'Save Design Settings'}
+              </button>
             </div>
           </div>
         </div>

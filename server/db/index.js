@@ -99,6 +99,16 @@ const runMigrations = () => {
     ensureColumn('staff', 'shift_timing', "TEXT DEFAULT '10:00 AM - 10:00 PM'");
     ensureColumn('staff', 'weekly_off', "TEXT DEFAULT 'None'");
     ensureColumn('staff_attendance', 'shift_label', "TEXT DEFAULT ''");
+
+    // Sizes / Add-ons separation & Delivery Platform Pricing + Commission
+    ensureColumn('menu_items', 'swiggy_price', 'REAL DEFAULT NULL');
+    ensureColumn('menu_items', 'zomato_price', 'REAL DEFAULT NULL');
+    ensureColumn('menu_item_variants', 'variant_type', "TEXT NOT NULL DEFAULT 'addon'");
+    ensureColumn('menu_item_variants', 'swiggy_price', 'REAL DEFAULT NULL');
+    ensureColumn('menu_item_variants', 'zomato_price', 'REAL DEFAULT NULL');
+    ensureColumn('orders', 'platform_commission_rate', 'REAL DEFAULT 0');
+    ensureColumn('orders', 'platform_commission_amount', 'REAL DEFAULT 0');
+    ensureColumn('orders', 'platform_net_payout', 'REAL DEFAULT 0');
   } catch (err) {
     console.error('Column upgrade check error:', err);
   }

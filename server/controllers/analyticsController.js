@@ -162,6 +162,8 @@ const getComprehensiveAnalytics = (req, res) => {
         END as channel,
         COUNT(*) as orders,
         ROUND(COALESCE(SUM(total_amount), 0), 2) as revenue,
+        ROUND(COALESCE(SUM(COALESCE(platform_commission_amount, 0)), 0), 2) as commission,
+        ROUND(COALESCE(SUM(CASE WHEN COALESCE(platform_net_payout, 0) > 0 THEN platform_net_payout ELSE total_amount - COALESCE(platform_commission_amount, 0) END), 0), 2) as netPayout,
         ROUND(CASE WHEN COUNT(*) > 0 THEN COALESCE(SUM(total_amount), 0) / COUNT(*) ELSE 0 END, 2) as avgOrderValue
       FROM orders
       WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled' ${timeFilter}

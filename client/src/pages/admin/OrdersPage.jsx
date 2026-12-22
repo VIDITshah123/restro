@@ -206,6 +206,7 @@ const OrdersPage = () => {
                   const [dateRange, setDateRange] = useState({start: '', end: '' });
 
                   const [isPlaceOrderOpen, setIsPlaceOrderOpen] = useState(false);
+                  const [placeOrderMode, setPlaceOrderMode] = useState('takeaway');
                   const [expandedSessionKeys, setExpandedSessionKeys] = useState(new Set());
 
                   const {showAlert, showConfirm, dialogState, closeDialog} = useDialog();
@@ -439,10 +440,16 @@ const OrdersPage = () => {
                       <div className="flex items-center gap-3 flex-wrap">
                         {/* New Order Button */}
                         <button
-                          onClick={() => setIsPlaceOrderOpen(true)}
+                          onClick={() => { setPlaceOrderMode('takeaway'); setIsPlaceOrderOpen(true); }}
                           className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-4 py-2.5 rounded-xl font-black text-sm transition-all uppercase tracking-wider shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_30px_rgba(245,158,11,0.4)] cursor-pointer"
                         >
                           <Plus size={16} strokeWidth={2.5} /> Place Order
+                        </button>
+                        <button
+                          onClick={() => { setPlaceOrderMode('platform'); setIsPlaceOrderOpen(true); }}
+                          className="flex items-center gap-2 bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/30 px-4 py-2.5 rounded-xl font-bold text-sm transition-all cursor-pointer"
+                        >
+                          <Globe size={15} /> Swiggy / Zomato Order
                         </button>
 
                         <div className="flex items-center gap-2 bg-[#0f0f0f] border border-white/10 rounded-xl px-4 py-2.5">
@@ -716,7 +723,14 @@ const OrdersPage = () => {
                                               )}
                                             </div>
                                           </td>
-                                          <td className={tdClass}><span className="font-black text-amber-500">₹{order.total_amount}</span></td>
+                                          <td className={tdClass}>
+                                            <span className="font-black text-amber-500">₹{order.total_amount}</span>
+                                            {Number(order.platform_commission_amount) > 0 && (
+                                              <div className="text-[10px] text-emerald-400 font-semibold mt-0.5">
+                                                Net ₹{order.platform_net_payout} (-{order.platform_commission_rate}% comm)
+                                              </div>
+                                            )}
+                                          </td>
                                           <td className={`${tdClass} text-gray-500`}>{order.payment_method || '—'}</td>
                                           <td className={tdClass}>
                                             <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wide border ${STATUS_COLORS[order.status] || 'bg-white/5 text-gray-500 border-white/10'}`}>
@@ -810,6 +824,7 @@ const OrdersPage = () => {
                             {/* Place Order Modal */}
                             <PlaceOrderModal
                               isOpen={isPlaceOrderOpen}
+                              defaultOrderType={placeOrderMode}
                               onClose={() => setIsPlaceOrderOpen(false)}
                               onOrderPlaced={() => fetchData()}
                             />

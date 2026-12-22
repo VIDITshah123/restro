@@ -166,6 +166,7 @@ const createOrder = (req, res) => {
     orderType = 'dine_in', // 'dine_in' | 'takeaway' | 'delivery'
     isOnline = false,
     onlinePlatform = '',
+    platformCommissionRate,
     customerName = '',
     customerPhone = '',
     customerAddress = '',
@@ -239,9 +240,9 @@ const createOrder = (req, res) => {
     const insertOrder = db.prepare(`
       INSERT INTO orders (
         table_id, total_amount, subtotal_amount, order_number, order_type,
-        is_online, online_platform, customer_name, customer_phone,
-        customer_address, session_id, source, waiter_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_online, online_platform, platform_commission_rate, platform_commission_amount, platform_net_payout,
+        customer_name, customer_phone, customer_address, session_id, source, waiter_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertOrderItem = db.prepare(`
@@ -249,7 +250,22 @@ const createOrder = (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?)
     `);
 
-    const total_amount = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const total_amount = parseFloat(items.reduce((sum, item) => sum + (item.price * item.quantity), 0).toFixed(2));
+    let resolvedCommRate = 0;
+    if (isOnline && onlinePlatform) {
+      if (platformCommissionRate !== undefined && platformCommissionRate !== null && platformCommissionRate !== '') {
+        const parsedRate = Number(platformCommissionRate);
+        resolvedCommRate = Number.isFinite(parsedRate) ? Math.max(0, Math.min(100, parsedRate)) : 0;
+      } else {
+        const commMap = getBillingConfig(db).platformCommissions || {};
+        const matchedKey = Object.keys(commMap).find((k) => String(onlinePlatform).toLowerCase().startsWith(k.toLowerCase()));
+        resolvedCommRate = matchedKey ? Number(commMap[matchedKey] || 0) : 0;
+      }
+    }
+    const platformCommissionAmount = isOnline && resolvedCommRate > 0
+      ? parseFloat(((total_amount * resolvedCommRate) / 100).toFixed(2))
+      : 0;
+    const platformNetPayout = parseFloat((total_amount - platformCommissionAmount).toFixed(2));
 
     let orderId;
     let createdKots = [];
@@ -262,6 +278,9 @@ const createOrder = (req, res) => {
         orderType,
         isOnline ? 1 : 0,
         onlinePlatform || '',
+        resolvedCommRate,
+        platformCommissionAmount,
+        platformNetPayout,
         customerName || (orderType === 'dine_in' ? 'Guest' : ''),
         customerPhone || '',
         customerAddress || '',

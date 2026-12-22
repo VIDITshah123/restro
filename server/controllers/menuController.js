@@ -80,8 +80,17 @@ const updateCategoryOrder = (req, res) => {
   res.json({ success: true });
 };
 
+const parseOptionalPrice = (val) => {
+  if (val === undefined || val === null || val === '') return null;
+  const n = parseFloat(val);
+  return Number.isFinite(n) && n > 0 ? parseFloat(n.toFixed(2)) : null;
+};
+
 const createMenuItem = (req, res) => {
-  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station = '' } = req.body;
+  const {
+    name, description, price, cost_price, swiggy_price, zomato_price,
+    category, image_url, is_veg, tags, is_available, station = ''
+  } = req.body;
   const quota = checkQuota(db, {
     limitField: 'maxMenuItems',
     usageField: 'menuItems',
@@ -99,36 +108,50 @@ const createMenuItem = (req, res) => {
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : 1);
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const insert = db.prepare(`
-    INSERT INTO menu_items (name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO menu_items (name, description, price, cost_price, swiggy_price, zomato_price, category, image_url, is_veg, tags, is_available, station)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const info = insert.run(
-    name, description, price, Math.max(0, parseFloat(cost_price) || 0), category, image_url,
+    name,
+    description,
+    price,
+    Math.max(0, parseFloat(cost_price) || 0),
+    parseOptionalPrice(swiggy_price),
+    parseOptionalPrice(zomato_price),
+    category,
+    image_url,
     effectiveIsVeg,
     serializedTags,
     is_available !== undefined ? is_available : 1,
     station || ''
   );
   emitCostStatus(req);
+  if (req.io) req.io.of('/customer').emit('menu:updated', { itemId: info.lastInsertRowid });
   res.json({ success: true, data: { id: info.lastInsertRowid }, costPriceStatus: getCostPriceStatus(db) });
 };
 
 const updateMenuItem = (req, res) => {
   const { id } = req.params;
-  const { name, description, price, cost_price, category, image_url, is_veg, tags, is_available, station } = req.body;
+  const {
+    name, description, price, cost_price, swiggy_price, zomato_price,
+    category, image_url, is_veg, tags, is_available, station
+  } = req.body;
   const pureVeg = isPureVeg(db);
-  const existing = db.prepare('SELECT station, is_veg FROM menu_items WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT station, is_veg, swiggy_price, zomato_price FROM menu_items WHERE id = ?').get(id);
   const nextStation = station !== undefined ? station : (existing?.station || '');
   const effectiveIsVeg = pureVeg ? 1 : (is_veg !== undefined ? is_veg : (existing?.is_veg ?? 1));
   const serializedTags = typeof tags === 'string' ? tags : JSON.stringify(tags || []);
   const parsedCost = Math.max(0, parseFloat(cost_price) || 0);
+  const nextSwiggy = swiggy_price !== undefined ? parseOptionalPrice(swiggy_price) : (existing?.swiggy_price ?? null);
+  const nextZomato = zomato_price !== undefined ? parseOptionalPrice(zomato_price) : (existing?.zomato_price ?? null);
   const update = db.prepare(`
     UPDATE menu_items 
-    SET name=?, description=?, price=?, cost_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
+    SET name=?, description=?, price=?, cost_price=?, swiggy_price=?, zomato_price=?, category=?, image_url=?, is_veg=?, tags=?, is_available=?, station=?, updated_at=datetime('now')
     WHERE id=?
   `);
-  update.run(name, description, price, parsedCost, category, image_url, effectiveIsVeg, serializedTags, is_available, nextStation, id);
+  update.run(name, description, price, parsedCost, nextSwiggy, nextZomato, category, image_url, effectiveIsVeg, serializedTags, is_available, nextStation, id);
   emitCostStatus(req);
+  if (req.io) req.io.of('/customer').emit('menu:updated', { itemId: parseInt(id, 10) });
   res.json({ success: true, costPriceStatus: getCostPriceStatus(db) });
 };
 
