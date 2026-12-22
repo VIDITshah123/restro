@@ -613,14 +613,7 @@ const requestBill = (req, res) => {
   if (req.io) {
     req.io.of('/admin').emit('notification:bill_request', { tableNumber: order.table_number, tableId: order.table_id, orderId: id });
   }
-  const cfg = getBillingConfig(db);
-  res.json({
-    success: true,
-    data: {
-      googleReviewUrl: cfg.googleReviewUrl || '',
-      restaurantName: cfg.restaurantName || ''
-    }
-  });
+  res.json({ success: true });
 };
 
 const requestBillByTable = (req, res) => {
@@ -631,14 +624,7 @@ const requestBillByTable = (req, res) => {
   if (req.io) {
     req.io.of('/admin').emit('notification:bill_request', { tableNumber: primaryTable.table_number, tableId: primaryId });
   }
-  const cfg = getBillingConfig(db);
-  res.json({
-    success: true,
-    data: {
-      googleReviewUrl: cfg.googleReviewUrl || '',
-      restaurantName: cfg.restaurantName || ''
-    }
-  });
+  res.json({ success: true });
 };
 
 // ── Billing: Get all un-billed orders for a table (resolves to merged group) ──

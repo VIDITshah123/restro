@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useSessionStore, useCartStore } from '../../store';
 import api from '../../api';
-import { ShoppingCart, Receipt, X, CheckCircle, CreditCard, FileText, BellRing, Flag, Leaf, UtensilsCrossed, Star, ExternalLink } from 'lucide-react';
+import { ShoppingCart, Receipt, X, CheckCircle, CreditCard, FileText, BellRing, Flag, Leaf, UtensilsCrossed } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
@@ -35,8 +35,6 @@ const MenuPage = () => {
   const [presetOverrides, setPresetOverrides] = useState({});
   const [storeClosed, setStoreClosed] = useState(false);
   const [storeClosingTime, setStoreClosingTime] = useState('04:00');
-  const [restaurantName, setRestaurantName] = useState('');
-  const [googleReviewUrl, setGoogleReviewUrl] = useState('');
   const [qrMenuEnabled, setQrMenuEnabled] = useState(true);
   const [cartPurgedNotice, setCartPurgedNotice] = useState(false);
   const [search, setSearch] = useState('');
@@ -80,26 +78,15 @@ const MenuPage = () => {
 
   const submitBillRequest = async () => {
     try {
-      const res = await api.post(`/billing/${activeTableIdForApi}/request`);
-      if (res?.data?.data?.googleReviewUrl !== undefined) {
-        setGoogleReviewUrl(res.data.data.googleReviewUrl || '');
-      }
-      if (res?.data?.data?.restaurantName) {
-        setRestaurantName(res.data.data.restaurantName);
-      }
+      await api.post(`/billing/${activeTableIdForApi}/request`);
       setBillRequested(true);
+      setTimeout(() => {
+        setShowBillPopup(false);
+        setBillRequested(false);
+      }, 2000);
     } catch (err) {
       alert('Failed to request bill');
     }
-  };
-
-  const resolveCustomerReviewLink = () => {
-    const raw = String(googleReviewUrl || '').trim();
-    if (raw && !raw.includes('your-restaurant-review-link')) {
-      return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    }
-    const queryName = String(restaurantName || 'restaurant').trim();
-    return `https://www.google.com/search?q=${encodeURIComponent(`${queryName} review`)}`;
   };
 
   const fetchMenuCatalog = useCallback(async (overridePureVeg = null) => {
@@ -122,8 +109,6 @@ const MenuPage = () => {
       if (cfg.presetOverrides && typeof cfg.presetOverrides === 'object') setPresetOverrides(cfg.presetOverrides);
       if (cfg.storeClosed !== undefined) setStoreClosed(Boolean(cfg.storeClosed));
       if (cfg.storeClosingTime) setStoreClosingTime(cfg.storeClosingTime);
-      if (cfg.restaurantName) setRestaurantName(cfg.restaurantName);
-      if (cfg.googleReviewUrl !== undefined) setGoogleReviewUrl(cfg.googleReviewUrl || '');
 
       const feats = cfgRes?.data?.data?.features || {};
       const qrEnabled = feats.qrMenu !== false;
@@ -259,8 +244,6 @@ const MenuPage = () => {
       if (cfg?.presetOverrides) setPresetOverrides(cfg.presetOverrides);
       if (cfg?.storeClosed !== undefined) setStoreClosed(Boolean(cfg.storeClosed));
       if (cfg?.storeClosingTime) setStoreClosingTime(cfg.storeClosingTime);
-      if (cfg?.restaurantName) setRestaurantName(cfg.restaurantName);
-      if (cfg?.googleReviewUrl !== undefined) setGoogleReviewUrl(cfg.googleReviewUrl || '');
       if (cfg && cfg.pureVeg !== undefined) {
         fetchMenuCatalog(cfg.pureVeg);
       }
@@ -859,49 +842,11 @@ const MenuPage = () => {
               onClick={e => e.stopPropagation()}
             >
               {billRequested ? (
-                <div className="p-7 sm:p-9 text-center space-y-5">
-                  <div>
-                    <CheckCircle size={56} className={`mx-auto mb-4 ${theme.priceText}`} style={s.priceStyle} />
-                    <h3 className={`text-2xl font-serif font-black tracking-wide ${theme.priceText}`} style={s.priceStyle}>Bill Requested!</h3>
-                    <p className={`mt-2 text-sm ${theme.cardMuted}`} style={s.cardMutedStyle}>Your bill request has been sent. A waiter will bring the bill shortly.</p>
-                  </div>
-
-                  <div className={`rounded-2xl border p-5 space-y-3 text-center ${theme.modalSurface}`} style={s.modalSurfaceStyle}>
-                    <div className="flex items-center justify-center gap-1 text-amber-400">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <Star key={n} size={18} className="fill-amber-400 text-amber-400" />
-                      ))}
-                    </div>
-                    <div>
-                      <h4 className="font-serif font-black text-base">Hope you loved our food!</h4>
-                      <p className={`text-xs mt-1 leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>
-                        Had a great experience{restaurantName ? ` at ${restaurantName}` : ''}? Leave a quick rating for us in your browser — it really helps!
-                      </p>
-                    </div>
-                    <a
-                      href={resolveCustomerReviewLink()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`w-full font-black py-3.5 px-4 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm uppercase tracking-wider transition-all hover:scale-[1.01] ${theme.primaryCta}`}
-                      style={s.primaryCtaStyle}
-                    >
-                      <Star size={16} className="fill-current" />
-                      <span>Give Us a Rating</span>
-                      <ExternalLink size={14} />
-                    </a>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowBillPopup(false);
-                      setBillRequested(false);
-                    }}
-                    className={`w-full py-3 rounded-xl border font-bold text-xs uppercase tracking-wider cursor-pointer ${theme.secondaryCta}`}
-                    style={s.secondaryCtaStyle}
-                  >
-                    Back to Menu
-                  </button>
+                <div className="p-10 text-center">
+                  <CheckCircle size={64} className={`mx-auto mb-5 ${theme.priceText}`} style={s.priceStyle} />
+                  <h3 className={`text-2xl font-serif font-black tracking-wide ${theme.priceText}`} style={s.priceStyle}>Bill Requested!</h3>
+                  <p className={`mt-3 text-sm ${theme.cardMuted}`} style={s.cardMutedStyle}>Your bill request has been sent to the admin.</p>
+                  <p className={`text-xs mt-2 ${theme.cardMuted}`} style={s.cardMutedStyle}>A waiter will bring the bill shortly.</p>
                 </div>
               ) : (
                 <>

@@ -5,7 +5,7 @@ import { useOrderStore } from '../../store';
 import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toIST } from '../../lib/utils';
-import { ArrowLeft, ChefHat, UtensilsCrossed, CheckCircle, Clock, Bike, Receipt, ShoppingBag, Star, ExternalLink, X } from 'lucide-react';
+import { ArrowLeft, ChefHat, UtensilsCrossed, CheckCircle, Clock, Bike, Receipt, ShoppingBag } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { getMenuTheme } from '../../utils/menuThemes';
 
@@ -24,9 +24,6 @@ const OrderStatusPage = () => {
   const { currentOrder } = useOrderStore();
   const [orderDetails, setOrderDetails] = useState(null);
   const [billRequested, setBillRequested] = useState(false);
-  const [showBillReviewModal, setShowBillReviewModal] = useState(false);
-  const [restaurantName, setRestaurantName] = useState('');
-  const [googleReviewUrl, setGoogleReviewUrl] = useState('');
   const [menuThemeKey, setMenuThemeKey] = useState('midnight_gold');
   const [customThemes, setCustomThemes] = useState([]);
   const [presetOverrides, setPresetOverrides] = useState({});
@@ -43,8 +40,6 @@ const OrderStatusPage = () => {
         if (cfg?.menuTheme) setMenuThemeKey(cfg.menuTheme);
         if (Array.isArray(cfg?.customThemes)) setCustomThemes(cfg.customThemes);
         if (cfg?.presetOverrides) setPresetOverrides(cfg.presetOverrides);
-        if (cfg?.restaurantName) setRestaurantName(cfg.restaurantName);
-        if (cfg?.googleReviewUrl !== undefined) setGoogleReviewUrl(cfg.googleReviewUrl || '');
       } catch (err) {
         console.error(err);
       }
@@ -57,8 +52,6 @@ const OrderStatusPage = () => {
       if (payload?.menuTheme) setMenuThemeKey(payload.menuTheme);
       if (Array.isArray(payload?.customThemes)) setCustomThemes(payload.customThemes);
       if (payload?.presetOverrides) setPresetOverrides(payload.presetOverrides);
-      if (payload?.restaurantName) setRestaurantName(payload.restaurantName);
-      if (payload?.googleReviewUrl !== undefined) setGoogleReviewUrl(payload.googleReviewUrl || '');
     };
     socket.on('settings:restaurantUpdated', applyThemePayload);
     socket.on('settings:billingUpdated', applyThemePayload);
@@ -82,27 +75,12 @@ const OrderStatusPage = () => {
 
   const handleRequestBill = async () => {
     try {
-      const res = await api.post(`/orders/${orderId}/request-bill`);
-      if (res?.data?.data?.googleReviewUrl !== undefined) {
-        setGoogleReviewUrl(res.data.data.googleReviewUrl || '');
-      }
-      if (res?.data?.data?.restaurantName) {
-        setRestaurantName(res.data.data.restaurantName);
-      }
+      await api.post(`/orders/${orderId}/request-bill`);
       setBillRequested(true);
-      setShowBillReviewModal(true);
+      alert('Bill requested! Admin will bring it to you shortly.');
     } catch (error) {
       alert('Failed to request bill.');
     }
-  };
-
-  const resolveCustomerReviewLink = () => {
-    const raw = String(googleReviewUrl || '').trim();
-    if (raw && !raw.includes('your-restaurant-review-link')) {
-      return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    }
-    const queryName = String(restaurantName || 'restaurant').trim();
-    return `https://www.google.com/search?q=${encodeURIComponent(`${queryName} review`)}`;
   };
 
   // Ambient glow color per status
@@ -283,17 +261,13 @@ const OrderStatusPage = () => {
         </button>
         <AnimatePresence mode="wait">
           {billRequested ? (
-            <motion.a
+            <motion.div
               key="requested"
-              href={resolveCustomerReviewLink()}
-              target="_blank"
-              rel="noopener noreferrer"
               initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
-              className={`flex-1 font-black py-4 rounded-xl text-sm flex items-center justify-center gap-2 uppercase tracking-wider ${theme.primaryCta}`}
-              style={s.primaryCtaStyle}
+              className="flex-1 bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 font-bold py-4 rounded-xl text-sm flex items-center justify-center gap-2"
             >
-              <Star size={16} className="fill-current" /> Leave Rating <ExternalLink size={14} />
-            </motion.a>
+              <CheckCircle size={16} /> Bill Requested!
+            </motion.div>
           ) : (
             <motion.button
               key="request"
@@ -312,78 +286,6 @@ const OrderStatusPage = () => {
           )}
         </AnimatePresence>
       </motion.div>
-
-      {/* Bill Requested + Leave a Rating Modal */}
-      <AnimatePresence>
-        {showBillReviewModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 z-[110] flex items-end sm:items-center justify-center backdrop-blur-sm p-0 sm:p-4"
-            onClick={() => setShowBillReviewModal(false)}
-          >
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 25 }}
-              onClick={e => e.stopPropagation()}
-              className={`w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl border p-7 sm:p-8 text-center space-y-5 shadow-2xl relative ${theme.modalBg}`}
-              style={s.modalStyle}
-            >
-              <button
-                type="button"
-                onClick={() => setShowBillReviewModal(false)}
-                className={`absolute top-4 right-4 rounded-full p-2 border cursor-pointer ${theme.secondaryCta}`}
-                style={s.secondaryCtaStyle}
-              >
-                <X size={16} />
-              </button>
-
-              <div>
-                <CheckCircle size={52} className={`mx-auto mb-3 ${theme.priceText}`} style={s.priceStyle} />
-                <h3 className={`text-2xl font-serif font-black tracking-wide ${theme.priceText}`} style={s.priceStyle}>Bill Requested!</h3>
-                <p className={`mt-2 text-sm ${theme.cardMuted}`} style={s.cardMutedStyle}>A staff member will bring your bill to your table shortly.</p>
-              </div>
-
-              <div className={`rounded-2xl border p-5 space-y-3 ${theme.modalSurface}`} style={s.modalSurfaceStyle}>
-                <div className="flex items-center justify-center gap-1 text-amber-400">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <Star key={n} size={18} className="fill-amber-400 text-amber-400" />
-                  ))}
-                </div>
-                <div>
-                  <h4 className="font-serif font-black text-base">Hope you loved our food!</h4>
-                  <p className={`text-xs mt-1 leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>
-                    Enjoyed your meal{restaurantName ? ` at ${restaurantName}` : ''}? Leave us a quick rating in your browser!
-                  </p>
-                </div>
-                <a
-                  href={resolveCustomerReviewLink()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`w-full font-black py-3.5 px-4 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm uppercase tracking-wider transition-all hover:scale-[1.01] ${theme.primaryCta}`}
-                  style={s.primaryCtaStyle}
-                >
-                  <Star size={16} className="fill-current" />
-                  <span>Give Us a Rating</span>
-                  <ExternalLink size={14} />
-                </a>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowBillReviewModal(false)}
-                className={`w-full py-3 rounded-xl border font-bold text-xs uppercase tracking-wider cursor-pointer ${theme.secondaryCta}`}
-                style={s.secondaryCtaStyle}
-              >
-                Close
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
     </div>
   );
