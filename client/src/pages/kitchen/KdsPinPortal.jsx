@@ -2,7 +2,12 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api';
 import { motion } from 'framer-motion';
-import { Monitor, Delete, ArrowRight, ShieldCheck, AlertCircle, Lock } from 'lucide-react';
+import { Monitor, Delete, ArrowRight, ShieldCheck, AlertCircle, Lock, BellRing, BellOff } from 'lucide-react';
+import {
+  getNotificationPermission,
+  requestKdsNotificationPermission,
+  ensureKdsServiceWorker
+} from '../../utils/kdsNotifications';
 
 export const KDS_TOKEN_KEY = (slug) => `kds_token_${slug}`;
 
@@ -11,15 +16,22 @@ const KdsPinPortal = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [kdsEnabled, setKdsEnabled] = useState(true);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
   const navigate = useNavigate();
 
   useEffect(() => {
+    ensureKdsServiceWorker();
     api.get('/settings/billing-config').then(res => {
       if (res.data?.data?.features?.kds === false) {
         setKdsEnabled(false);
       }
     }).catch(() => {});
   }, []);
+
+  const handleEnableNotifications = async () => {
+    const next = await requestKdsNotificationPermission();
+    setNotifPermission(next);
+  };
 
   const appendDigit = (d) => {
     setError('');
@@ -41,6 +53,10 @@ const KdsPinPortal = () => {
     setLoading(true);
     setError('');
     try {
+      if (notifPermission === 'default') {
+        const perm = await requestKdsNotificationPermission();
+        setNotifPermission(perm);
+      }
       const res = await api.post('/kds/auth/verify-pin', { pin });
       const { token, station } = res.data.data;
       sessionStorage.setItem(KDS_TOKEN_KEY(station.slug), token);
@@ -85,6 +101,37 @@ const KdsPinPortal = () => {
             Enter station PIN to launch your KDS screen
           </p>
         </div>
+
+        {/* Browser Push Notification Permission Prompt */}
+        {notifPermission !== 'unsupported' && (
+          <div className={`mb-4 p-3 rounded-2xl border flex items-center justify-between gap-2.5 text-xs ${
+            notifPermission === 'granted'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : notifPermission === 'denied'
+                ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              {notifPermission === 'denied' ? <BellOff size={15} className="shrink-0" /> : <BellRing size={15} className="shrink-0" />}
+              <span className="leading-snug">
+                {notifPermission === 'granted'
+                  ? 'Browser alerts active — new KOTs notify even in background.'
+                  : notifPermission === 'denied'
+                    ? 'Notifications blocked in browser settings. Enable to get alerts.'
+                    : 'Allow browser notifications so new KOTs alert you anytime.'}
+              </span>
+            </div>
+            {notifPermission === 'default' && (
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-500 text-black font-black text-[11px] shrink-0 cursor-pointer hover:bg-amber-400"
+              >
+                Allow
+              </button>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <input

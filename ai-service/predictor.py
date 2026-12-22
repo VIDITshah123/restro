@@ -12,11 +12,11 @@ class PeakHourPredictor:
         try:
             cursor.execute("""
                 SELECT
-                  strftime('%w', o.placed_at, 'localtime') as dow,
-                  date(o.placed_at, 'localtime') as order_date,
-                  CAST(strftime('%H', o.placed_at, 'localtime') AS INT) as hour,
+                  strftime('%w', o.placed_at, '+5 hours', '+30 minutes') as dow,
+                  date(o.placed_at, '+5 hours', '+30 minutes') as order_date,
+                  CAST(strftime('%H', o.placed_at, '+5 hours', '+30 minutes') AS INT) as hour,
                   COUNT(DISTINCT o.id) as order_count,
-                  CAST((julianday('now', 'localtime') - julianday(o.placed_at, 'localtime')) / 7 AS INT) as weeks_ago
+                  CAST((julianday('now', '+5 hours', '+30 minutes') - julianday(o.placed_at, '+5 hours', '+30 minutes')) / 7 AS INT) as weeks_ago
                 FROM orders o
                 WHERE o.is_hidden = 0
                   AND COALESCE(o.status, '') != 'cancelled'
@@ -49,8 +49,9 @@ class PeakHourPredictor:
                 "dayMatched": False,
             }
 
-        # pandas dayofweek: Mon=0..Sun=6; SQLite %w: Sun=0..Sat=6
-        current_dow_sqlite = str((pd.Timestamp.now().dayofweek + 1) % 7)
+        # pandas dayofweek: Mon=0..Sun=6; SQLite %w: Sun=0..Sat=6 (evaluated in IST)
+        ist_now = pd.Timestamp.utcnow().tz_convert('Asia/Kolkata') if pd.Timestamp.utcnow().tzinfo else pd.Timestamp.utcnow().tz_localize('UTC').tz_convert('Asia/Kolkata')
+        current_dow_sqlite = str((ist_now.dayofweek + 1) % 7)
         day_df = df[df['dow'] == current_dow_sqlite].copy()
         day_matched = not day_df.empty
 

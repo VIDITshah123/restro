@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import api from '../../api';
-import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle, Palette, Eye, EyeOff, Truck, Ruler } from 'lucide-react';
+import { Upload, X, Image as ImageIcon, Download, FileSpreadsheet, Leaf, AlertTriangle, Palette, Eye, EyeOff, Truck, Ruler, Pencil, Trash2, RotateCcw, Plus } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { MENU_THEME_LIST, getMenuTheme } from '../../utils/menuThemes';
+import { MENU_THEME_LIST, getMenuTheme, isLightColor, normalizeHex } from '../../utils/menuThemes';
 import {
   getDishSizes,
   getDishAddons,
@@ -17,6 +17,7 @@ const MenuManagementPage = () => {
   const maxMenuLimit = outletContext.license?.limits?.maxMenuItems ?? null;
   const usedMenuCount = outletContext.usage?.menuItems ?? null;
   const [pureVeg, setPureVeg] = useState(Boolean(outletContext.pureVeg));
+  const [dietaryMode, setDietaryMode] = useState(outletContext.dietaryMode || (outletContext.pureVeg ? 'pure_veg' : 'all'));
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -36,6 +37,17 @@ const MenuManagementPage = () => {
   const [isDesignModalOpen, setIsDesignModalOpen] = useState(false);
   const [menuShowPhotos, setMenuShowPhotos] = useState(true);
   const [menuTheme, setMenuTheme] = useState('midnight_gold');
+  const [customThemes, setCustomThemes] = useState([]);
+  const [hiddenPresets, setHiddenPresets] = useState([]);
+  const [presetOverrides, setPresetOverrides] = useState({});
+  const [editingThemeTarget, setEditingThemeTarget] = useState(null);
+  const [showThemeBuilder, setShowThemeBuilder] = useState(false);
+  const [themeDraft, setThemeDraft] = useState({
+    name: '',
+    bgColor: '#121212',
+    cardColor: '#1d1d1d',
+    accentColor: '#f59e0b'
+  });
   const [platformCommissions, setPlatformCommissions] = useState({
     Swiggy: 22,
     Zomato: 22,
@@ -101,7 +113,10 @@ const MenuManagementPage = () => {
     if (outletContext.pureVeg !== undefined) {
       setPureVeg(Boolean(outletContext.pureVeg));
     }
-  }, [outletContext.pureVeg]);
+    if (outletContext.dietaryMode) {
+      setDietaryMode(outletContext.dietaryMode);
+    }
+  }, [outletContext.pureVeg, outletContext.dietaryMode]);
 
   const fetchDesignSettings = useCallback(async () => {
     try {
@@ -110,6 +125,10 @@ const MenuManagementPage = () => {
       if (data) {
         if (data.menuShowPhotos !== undefined) setMenuShowPhotos(Boolean(data.menuShowPhotos));
         if (data.menuTheme) setMenuTheme(data.menuTheme);
+        if (Array.isArray(data.customThemes)) setCustomThemes(data.customThemes);
+        if (Array.isArray(data.hiddenPresets)) setHiddenPresets(data.hiddenPresets);
+        if (data.presetOverrides && typeof data.presetOverrides === 'object') setPresetOverrides(data.presetOverrides);
+        if (data.dietaryMode) setDietaryMode(data.dietaryMode);
         if (data.platformCommissions && typeof data.platformCommissions === 'object') {
           setPlatformCommissions((prev) => ({ ...prev, ...data.platformCommissions }));
         }
@@ -128,10 +147,24 @@ const MenuManagementPage = () => {
   }, [fetchDesignSettings]);
 
   useEffect(() => {
+    const handleResetEvent = () => {
+      fetchMenu();
+    };
+    window.addEventListener('storeDataReset', handleResetEvent);
+    return () => window.removeEventListener('storeDataReset', handleResetEvent);
+  }, [fetchMenu]);
+
+  useEffect(() => {
     const handleConfigUpdate = (e) => {
+      if (e?.detail?.dietaryMode) {
+        setDietaryMode(e.detail.dietaryMode);
+      }
       if (e?.detail?.pureVeg !== undefined) {
         const nextVal = Boolean(e.detail.pureVeg);
         setPureVeg(nextVal);
+        if (!e?.detail?.dietaryMode) {
+          setDietaryMode(nextVal ? 'pure_veg' : 'all');
+        }
         if (nextVal) {
           setFilterType('All');
           setSortOption(prev => (prev.startsWith('Type') ? 'Default' : prev));
@@ -379,17 +412,141 @@ const MenuManagementPage = () => {
     }
   };
 
+  const persistThemePayload = async (nextState = {}) => {
+    const payload = {
+      menuShowPhotos,
+      menuTheme,
+      customThemes,
+      hiddenPresets,
+      presetOverrides,
+      platformCommissions,
+      ...nextState
+    };
+    const res = await api.put('/settings', payload);
+    const saved = res.data?.data;
+    if (saved) {
+      if (saved.menuTheme) setMenuTheme(saved.menuTheme);
+      if (Array.isArray(saved.customThemes)) setCustomThemes(saved.customThemes);
+      if (Array.isArray(saved.hiddenPresets)) setHiddenPresets(saved.hiddenPresets);
+      if (saved.presetOverrides) setPresetOverrides(saved.presetOverrides);
+    }
+  };
+
   const saveDesignSettings = async () => {
     setSavingDesign(true);
     try {
-      await api.put('/settings', {
-        menuShowPhotos,
-        menuTheme,
-        platformCommissions
-      });
+      await persistThemePayload();
       setIsDesignModalOpen(false);
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to save menu design settings');
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const openThemeBuilderForNew = () => {
+    if (customThemes.length >= 2) {
+      return alert('You can save up to 2 custom themes. Edit or delete one of your saved custom themes first.');
+    }
+    setEditingThemeTarget(null);
+    setThemeDraft({
+      name: `Custom Theme ${customThemes.length + 1}`,
+      bgColor: '#160d18',
+      cardColor: '#231628',
+      accentColor: '#ec4899'
+    });
+    setShowThemeBuilder(true);
+  };
+
+  const openThemeBuilderForEdit = (themeObj) => {
+    if (!themeObj || themeObj.id === 'midnight_gold') return;
+    setEditingThemeTarget(themeObj.id);
+    setThemeDraft({
+      name: themeObj.name || '',
+      bgColor: themeObj.bgColor || themeObj.swatches?.[0] || '#ffffff',
+      cardColor: themeObj.cardColor || themeObj.swatches?.[1] || '#ffffff',
+      accentColor: themeObj.accentColor || themeObj.swatches?.[2] || '#f59e0b'
+    });
+    setShowThemeBuilder(true);
+  };
+
+  const saveThemeFromBuilder = async () => {
+    const cleanName = String(themeDraft.name || '').trim() || 'Custom Theme';
+    const cleanColors = {
+      name: cleanName,
+      bgColor: normalizeHex(themeDraft.bgColor, '#0d0d0d'),
+      cardColor: normalizeHex(themeDraft.cardColor, '#181818'),
+      accentColor: normalizeHex(themeDraft.accentColor, '#f59e0b')
+    };
+
+    try {
+      setSavingDesign(true);
+      if (editingThemeTarget === 'ivory_bistro' || editingThemeTarget === 'botanical_fresh') {
+        const nextOverrides = { ...presetOverrides, [editingThemeTarget]: cleanColors };
+        setPresetOverrides(nextOverrides);
+        setMenuTheme(editingThemeTarget);
+        setShowThemeBuilder(false);
+        await persistThemePayload({ presetOverrides: nextOverrides, menuTheme: editingThemeTarget });
+      } else if (editingThemeTarget) {
+        const nextCustom = customThemes.map(t => (t.id === editingThemeTarget ? { ...t, ...cleanColors } : t));
+        setCustomThemes(nextCustom);
+        setMenuTheme(editingThemeTarget);
+        setShowThemeBuilder(false);
+        await persistThemePayload({ customThemes: nextCustom, menuTheme: editingThemeTarget });
+      } else {
+        if (customThemes.length >= 2) {
+          return alert('Maximum 2 custom themes can be saved.');
+        }
+        const usedIds = new Set(customThemes.map(t => t.id));
+        const newId = !usedIds.has('custom_1') ? 'custom_1' : 'custom_2';
+        const nextCustom = [...customThemes, { id: newId, ...cleanColors }];
+        setCustomThemes(nextCustom);
+        setMenuTheme(newId);
+        setShowThemeBuilder(false);
+        await persistThemePayload({ customThemes: nextCustom, menuTheme: newId });
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to save custom theme');
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const deleteOrHideTheme = async (themeId) => {
+    if (themeId === 'midnight_gold') return;
+    try {
+      setSavingDesign(true);
+      if (themeId === 'ivory_bistro' || themeId === 'botanical_fresh') {
+        const nextHidden = [...new Set([...hiddenPresets, themeId])];
+        const nextOverrides = { ...presetOverrides };
+        delete nextOverrides[themeId];
+        const nextActive = menuTheme === themeId ? 'midnight_gold' : menuTheme;
+        setHiddenPresets(nextHidden);
+        setPresetOverrides(nextOverrides);
+        setMenuTheme(nextActive);
+        await persistThemePayload({ hiddenPresets: nextHidden, presetOverrides: nextOverrides, menuTheme: nextActive });
+      } else {
+        const nextCustom = customThemes.filter(t => t.id !== themeId);
+        const nextActive = menuTheme === themeId ? 'midnight_gold' : menuTheme;
+        setCustomThemes(nextCustom);
+        setMenuTheme(nextActive);
+        await persistThemePayload({ customThemes: nextCustom, menuTheme: nextActive });
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to remove theme');
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const restoreBuiltInPresets = async () => {
+    try {
+      setSavingDesign(true);
+      setHiddenPresets([]);
+      setPresetOverrides({});
+      await persistThemePayload({ hiddenPresets: [], presetOverrides: {} });
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to restore presets');
     } finally {
       setSavingDesign(false);
     }
@@ -652,7 +809,7 @@ const MenuManagementPage = () => {
             {pureVeg && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
                 <Leaf size={12} className="text-emerald-400" />
-                Pure Veg Restaurant
+                {dietaryMode === 'veg_jain' ? 'Veg & Jain Restaurant' : 'Pure Veg Restaurant'}
               </span>
             )}
           </div>
@@ -692,13 +849,21 @@ const MenuManagementPage = () => {
           </button>
           <button
             type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('openStoreResetModal', { detail: { clearMenu: true, clearHistoryAndBilling: false } }))}
+            className="flex items-center gap-1.5 bg-rose-500/10 border border-rose-500/25 text-rose-300 hover:bg-rose-500/20 px-3.5 py-2.5 rounded-xl font-bold text-sm transition-all cursor-pointer"
+            title="Clear whole menu or start a fresh session"
+          >
+            <RotateCcw size={14} /> Reset
+          </button>
+          <button
+            type="button"
             onClick={() => setIsDesignModalOpen(true)}
             className="flex items-center gap-2 bg-violet-500/10 border border-violet-500/25 text-violet-300 hover:bg-violet-500/20 px-4 py-2.5 rounded-xl font-bold text-sm transition-all"
           >
             <Palette size={15} />
             <span>Menu Design & Photos</span>
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-gray-300">
-              {getMenuTheme(menuTheme).name} · {menuShowPhotos ? 'Photos On' : 'No Photos'}
+              {getMenuTheme(menuTheme, customThemes, presetOverrides).name} · {menuShowPhotos ? 'Photos On' : 'No Photos'}
             </span>
           </button>
           <button
@@ -1328,36 +1493,244 @@ const MenuManagementPage = () => {
                 </div>
               </div>
 
-              {/* 3 Selectable Menu Themes */}
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Choose Customer Menu Theme</h3>
+              {/* Selectable Menu Themes (Black & Gold Default Protected + Editable/Deletable Presets + Up to 2 Custom Themes) */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-xs font-black uppercase tracking-widest text-gray-400">Choose Customer Menu Theme</h3>
+                  {(hiddenPresets.length > 0 || Object.keys(presetOverrides).length > 0) && (
+                    <button
+                      type="button"
+                      disabled={savingDesign}
+                      onClick={restoreBuiltInPresets}
+                      className="text-[11px] font-bold text-violet-300 hover:text-violet-200 underline cursor-pointer"
+                    >
+                      Restore Built-in Presets
+                    </button>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {MENU_THEME_LIST.map((t) => {
-                    const selected = menuTheme === t.id;
+                  {MENU_THEME_LIST.filter(t => !hiddenPresets.includes(t.id)).map((baseT) => {
+                    const isDefaultProtected = baseT.id === 'midnight_gold';
+                    const ov = !isDefaultProtected ? presetOverrides[baseT.id] : null;
+                    const displayName = ov?.name || baseT.name;
+                    const swatches = ov
+                      ? [ov.bgColor, ov.cardColor, ov.accentColor]
+                      : baseT.swatches;
+                    const selected = menuTheme === baseT.id;
                     return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setMenuTheme(t.id)}
-                        className={`text-left rounded-2xl p-4 border transition-all ${
+                      <div
+                        key={baseT.id}
+                        onClick={() => setMenuTheme(baseT.id)}
+                        className={`text-left rounded-2xl p-4 border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                           selected
                             ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/40'
                             : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                         }`}
                       >
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-1.5">
-                            {t.swatches.map((hex) => (
-                              <span key={hex} className="w-4 h-4 rounded-full border border-white/20" style={{ backgroundColor: hex }} />
-                            ))}
+                        <div>
+                          <div className="flex items-center justify-between mb-3 gap-1">
+                            <div className="flex items-center gap-1.5">
+                              {swatches.map((hex, i) => (
+                                <span key={`${hex}-${i}`} className="w-4 h-4 rounded-full border border-white/20" style={{ backgroundColor: hex }} />
+                              ))}
+                            </div>
+                            {selected ? (
+                              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-black">Active</span>
+                            ) : isDefaultProtected ? (
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/10 text-gray-300">Default</span>
+                            ) : null}
                           </div>
-                          {selected && <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-black">Active</span>}
+                          <p className="font-bold text-sm text-gray-100">{displayName}</p>
+                          <p className="text-xs text-gray-400 mt-1 leading-snug">{ov ? 'Customized 3-color preset' : baseT.tagline}</p>
                         </div>
-                        <p className="font-bold text-sm text-gray-100">{t.name}</p>
-                        <p className="text-xs text-gray-400 mt-1 leading-snug">{t.tagline}</p>
-                      </button>
+
+                        {!isDefaultProtected && (
+                          <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/10" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => openThemeBuilderForEdit({
+                                id: baseT.id,
+                                name: displayName,
+                                bgColor: swatches[0],
+                                cardColor: swatches[1],
+                                accentColor: swatches[2]
+                              })}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 hover:text-amber-300 transition-colors cursor-pointer"
+                              title="Edit 3 theme colors"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingDesign}
+                              onClick={() => deleteOrHideTheme(baseT.id)}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-gray-400 hover:text-rose-400 transition-colors cursor-pointer"
+                              title="Remove theme from list"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
+                </div>
+
+                {/* Custom 3-Color Themes Section (Save up to 2 Custom Themes) */}
+                <div className="bg-white/[0.02] border border-white/10 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h4 className="text-xs font-black uppercase tracking-widest text-violet-300">
+                        Custom 3-Color Themes ({customThemes.length}/2 Saved)
+                      </h4>
+                      <p className="text-[11px] text-gray-500 mt-0.5">Pick or enter hex codes for Background, Card &amp; Accent colors (up to 2 saved custom themes).</p>
+                    </div>
+                    {customThemes.length < 2 && !showThemeBuilder && (
+                      <button
+                        type="button"
+                        onClick={openThemeBuilderForNew}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-500/15 border border-violet-500/35 text-violet-200 hover:bg-violet-500/25 text-xs font-bold cursor-pointer"
+                      >
+                        <Plus size={13} /> Add 3-Color Theme
+                      </button>
+                    )}
+                  </div>
+
+                  {customThemes.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {customThemes.map((ct) => {
+                        const selected = menuTheme === ct.id;
+                        return (
+                          <div
+                            key={ct.id}
+                            onClick={() => setMenuTheme(ct.id)}
+                            className={`rounded-xl p-3.5 border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                              selected
+                                ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/35'
+                                : 'border-white/10 bg-black/40 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 mb-1.5">
+                                {[ct.bgColor, ct.cardColor, ct.accentColor].map((hex, i) => (
+                                  <span key={`${ct.id}-${i}`} className="w-4 h-4 rounded-full border border-white/20" style={{ backgroundColor: hex }} />
+                                ))}
+                                {selected && <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-500 text-black ml-1">Active</span>}
+                              </div>
+                              <p className="font-bold text-sm text-gray-100 truncate">{ct.name}</p>
+                              <p className="text-[10px] font-mono text-gray-500">{ct.bgColor} · {ct.cardColor} · {ct.accentColor}</p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => openThemeBuilderForEdit(ct)}
+                                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 hover:text-amber-300 cursor-pointer"
+                                title="Edit custom theme"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingDesign}
+                                onClick={() => deleteOrHideTheme(ct.id)}
+                                className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-gray-400 hover:text-rose-400 cursor-pointer"
+                                title="Delete custom theme"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {showThemeBuilder && (() => {
+                    const pBg = normalizeHex(themeDraft.bgColor, '#121212');
+                    const pCard = normalizeHex(themeDraft.cardColor, '#1d1d1d');
+                    const pAcc = normalizeHex(themeDraft.accentColor, '#f59e0b');
+                    const pCardText = isLightColor(pCard) ? '#18181b' : '#f4f4f5';
+                    const pAccText = isLightColor(pAcc) ? '#111827' : '#ffffff';
+                    return (
+                      <div className="rounded-2xl border border-violet-500/30 bg-black/50 p-4 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black uppercase tracking-wider text-violet-300">
+                            {editingThemeTarget ? 'Edit 3-Color Theme' : 'New 3-Color Theme'}
+                          </span>
+                          <button type="button" onClick={() => setShowThemeBuilder(false)} className="text-xs text-gray-400 hover:text-white cursor-pointer">Close</button>
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-400 block mb-1">Theme Name</label>
+                          <input
+                            type="text"
+                            value={themeDraft.name}
+                            onChange={e => setThemeDraft(prev => ({ ...prev, name: e.target.value }))}
+                            placeholder="e.g. House Gold, Cafe Cream"
+                            className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-gray-100 outline-none focus:border-violet-400"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {[
+                            { key: 'bgColor', label: '1. Background' },
+                            { key: 'cardColor', label: '2. Card Surface' },
+                            { key: 'accentColor', label: '3. Accent / CTA' }
+                          ].map(field => (
+                            <div key={field.key} className="bg-white/[0.03] border border-white/10 rounded-xl p-2.5">
+                              <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">{field.label}</label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="color"
+                                  value={normalizeHex(themeDraft[field.key], '#0d0d0d')}
+                                  onChange={e => setThemeDraft(prev => ({ ...prev, [field.key]: e.target.value }))}
+                                  className="w-9 h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer p-0 shrink-0"
+                                />
+                                <input
+                                  type="text"
+                                  value={themeDraft[field.key]}
+                                  onChange={e => setThemeDraft(prev => ({ ...prev, [field.key]: e.target.value }))}
+                                  className="w-full bg-black/50 border border-white/10 rounded-lg px-2 py-1.5 text-xs font-mono text-gray-200 outline-none"
+                                  placeholder="#0d0d0d"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Live Preview Box */}
+                        <div className="rounded-xl p-3 border border-white/10" style={{ backgroundColor: pBg }}>
+                          <p className="text-[10px] uppercase tracking-widest font-bold mb-2" style={{ color: isLightColor(pBg) ? '#52525b' : '#a1a1aa' }}>
+                            Live 3-Color Preview
+                          </p>
+                          <div className="rounded-xl p-3 flex items-center justify-between gap-3 border" style={{ backgroundColor: pCard, borderColor: `${pAcc}44`, color: pCardText }}>
+                            <div>
+                              <p className="font-bold text-sm" style={{ color: pCardText }}>Margherita Pizza</p>
+                              <p className="font-black text-sm mt-0.5" style={{ color: pAcc }}>From ₹199</p>
+                            </div>
+                            <span className="px-3 py-1.5 rounded-lg text-xs font-black" style={{ backgroundColor: pAcc, color: pAccText }}>
+                              ADD +
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setShowThemeBuilder(false)} className="px-4 py-2 rounded-xl bg-white/5 text-gray-400 text-xs font-bold cursor-pointer">
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingDesign}
+                            onClick={saveThemeFromBuilder}
+                            className="px-4 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 text-white text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                          >
+                            {savingDesign ? 'Saving...' : 'Save & Apply Theme'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

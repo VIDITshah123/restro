@@ -3,7 +3,13 @@ import { useKOTSocket, bindSocketBfcache } from '../../hooks/useSocket';
 import api from '../../api';
 import { io } from 'socket.io-client';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Clock, ChefHat, CheckCircle2, History, ShoppingBag, Bike, Globe, XCircle } from 'lucide-react';
+import { Clock, ChefHat, CheckCircle2, History, ShoppingBag, Bike, Globe, XCircle, BellRing, BellOff } from 'lucide-react';
+import {
+  getNotificationPermission,
+  requestKdsNotificationPermission,
+  ensureKdsServiceWorker,
+  showKotPushNotification
+} from '../../utils/kdsNotifications';
 
 const STATUS_CONFIG = {
   received: {
@@ -274,6 +280,16 @@ const KOTBoard = () => {
   const [filter, setFilter] = useState('all');
   const [stationFilter, setStationFilter] = useState('All Stations');
   const [configuredStations, setConfiguredStations] = useState([]);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
+
+  useEffect(() => {
+    ensureKdsServiceWorker();
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    const next = await requestKdsNotificationPermission();
+    setNotifPermission(next);
+  };
 
   const fetchKots = async () => {
     try {
@@ -311,7 +327,26 @@ const KOTBoard = () => {
   };
 
   useKOTSocket(
-    (newKot) => { setKots((prev) => [...prev, newKot]); playChime(); },
+    (newKot) => {
+      setKots((prev) => (prev.some((k) => k.id === newKot.id) ? prev : [...prev, newKot]));
+      playChime();
+      const tableLabel = newKot.order_type === 'takeaway'
+        ? 'Takeaway'
+        : newKot.order_type === 'delivery'
+          ? 'Delivery'
+          : (newKot.table_number || newKot.tableNumber || 'Table');
+      const itemsSummary = (newKot.items || [])
+        .slice(0, 4)
+        .map((it) => `${it.quantity}x ${it.name}`)
+        .join(', ');
+      showKotPushNotification({
+        kotNumber: newKot.kot_number || `KOT #${newKot.id}`,
+        stationName: newKot.station || 'Main Kitchen',
+        tableLabel,
+        itemsSummary,
+        url: '/kitchen'
+      });
+    },
     (update) => {
       setKots((prev) =>
         update.newStatus === 'served'
@@ -400,6 +435,22 @@ const KOTBoard = () => {
                 {f} {COUNTS[f] > 0 && <span className="ml-1 opacity-70">({COUNTS[f]})</span>}
               </button>
             ))}
+            {notifPermission !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider border transition-all cursor-pointer ${
+                  notifPermission === 'granted'
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                    : notifPermission === 'denied'
+                      ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                      : 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                }`}
+              >
+                {notifPermission === 'denied' ? <BellOff size={13} /> : <BellRing size={13} />}
+                {notifPermission === 'granted' ? 'Alerts On' : notifPermission === 'denied' ? 'Blocked' : 'Enable Alerts'}
+              </button>
+            )}
             <a
               href="/kitchen/history"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider bg-white/5 border border-white/10 text-gray-500 hover:text-amber-400 hover:border-amber-500/20 transition-all cursor-pointer"

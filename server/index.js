@@ -257,6 +257,7 @@ app.delete('/api/staff/:id', authenticate, authorize(['admin', 'manager']), requ
 app.get('/api/settings/billing-config', settingsController.getPublicBillingConfig);
 app.get('/api/settings', authenticate, authorize(['admin', 'manager']), settingsController.getSettings);
 app.put('/api/settings', authenticate, authorize('admin'), settingsController.updateSettings);
+app.post('/api/settings/reset-store-data', authenticate, authorize('admin'), settingsController.resetStoreData);
 app.get('/api/public/receipt/:sessionId', requireFeature('receiptFunnel', { allowSuperAdmin: true }), settingsController.getPublicReceipt);
 app.post('/api/public/receipt/:sessionId/feedback', requireFeature('receiptFunnel'), settingsController.submitReceiptFeedback);
 

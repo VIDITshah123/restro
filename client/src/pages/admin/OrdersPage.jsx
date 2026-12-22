@@ -1,13 +1,14 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
-import { toISTFull } from '../../lib/utils';
+import { toISTFull, getISTHour } from '../../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
 import {
   Download, Trash2, X, FileText, Printer, Plus,
-  ChevronDown, ChevronRight, ShoppingBag, Bike, Utensils, Globe, Clock, AlertTriangle
+  ChevronDown, ChevronRight, ShoppingBag, Bike, Utensils, Globe, Clock, AlertTriangle, MessageCircle
 } from 'lucide-react';
+import { downloadInvoicePdf, shareInvoicePdfWhatsApp } from '../../utils/invoicePdf';
 import AppDialog, { useDialog } from '../../components/AppDialog';
 import ThermalReceipt from '../../components/admin/ThermalReceipt';
 import PlaceOrderModal from '../../components/admin/PlaceOrderModal';
@@ -76,9 +77,43 @@ const AmberValue = ({ v }) => <span className="font-black text-amber-500">₹{v}
               </div>
               <div className="flex items-center gap-2">
                   <button
+                    onClick={() => downloadInvoicePdf({
+                      sessionId: session.sessionId,
+                      tableLabel: session.tableNumber,
+                      paymentMethod: session.paymentMethod || 'Cash',
+                      placedAt: session.firstPlacedAt,
+                      customerName: session.customerName,
+                      customerPhone: session.customerPhone,
+                      items: session.items,
+                      subtotal: session.totalAmount,
+                      grandTotal: session.totalAmount
+                    })}
+                    className="text-amber-400 hover:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-full p-2 transition-colors cursor-pointer"
+                    title="Download PDF Invoice"
+                  >
+                    <Download size={15} />
+                  </button>
+                  <button
+                    onClick={() => shareInvoicePdfWhatsApp({
+                      sessionId: session.sessionId,
+                      tableLabel: session.tableNumber,
+                      paymentMethod: session.paymentMethod || 'Cash',
+                      placedAt: session.firstPlacedAt,
+                      customerName: session.customerName,
+                      customerPhone: session.customerPhone,
+                      items: session.items,
+                      subtotal: session.totalAmount,
+                      grandTotal: session.totalAmount
+                    }, session.customerPhone)}
+                    className="text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-full p-2 transition-colors cursor-pointer"
+                    title="Send PDF to WhatsApp"
+                  >
+                    <MessageCircle size={15} />
+                  </button>
+                  <button
                     onClick={() => window.print()}
                     className="text-gray-400 hover:text-gray-200 bg-white/5 rounded-full p-2 transition-colors cursor-pointer"
-                    title="Print Receipt"
+                    title="Print Thermal Receipt"
                   >
                     <Printer size={16} />
                   </button>
@@ -206,7 +241,7 @@ const OrdersPage = () => {
                   const [dateRange, setDateRange] = useState({start: '', end: '' });
 
                   const [isPlaceOrderOpen, setIsPlaceOrderOpen] = useState(false);
-                  const [placeOrderMode, setPlaceOrderMode] = useState('takeaway');
+                  const [placeOrderMode, setPlaceOrderMode] = useState('dine_in');
                   const [expandedSessionKeys, setExpandedSessionKeys] = useState(new Set());
 
                   const {showAlert, showConfirm, dialogState, closeDialog} = useDialog();
@@ -351,7 +386,7 @@ const OrdersPage = () => {
 
   const getTimeReport = () => {
     const data = filteredAndSortedSessions.reduce((acc, s) => {
-      const hour = new Date(s.firstPlacedAt).getHours();
+      const hour = getISTHour(s.firstPlacedAt);
                   const timeStr = `${String(hour).padStart(2, '0')}:00 - ${String(hour + 1).padStart(2, '0')}:00`;
                   if (!acc[timeStr]) acc[timeStr] = {sessions: 0, revenue: 0, hour };
                   acc[timeStr].sessions++;
@@ -440,7 +475,7 @@ const OrdersPage = () => {
                       <div className="flex items-center gap-3 flex-wrap">
                         {/* New Order Button */}
                         <button
-                          onClick={() => { setPlaceOrderMode('takeaway'); setIsPlaceOrderOpen(true); }}
+                          onClick={() => { setPlaceOrderMode('dine_in'); setIsPlaceOrderOpen(true); }}
                           className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black px-4 py-2.5 rounded-xl font-black text-sm transition-all uppercase tracking-wider shadow-[0_0_20px_rgba(245,158,11,0.25)] hover:shadow-[0_0_30px_rgba(245,158,11,0.4)] cursor-pointer"
                         >
                           <Plus size={16} strokeWidth={2.5} /> Place Order
@@ -617,7 +652,7 @@ const OrdersPage = () => {
 
                                               {/* Status */}
                                               <td className={tdClass}>
-                                                <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wide border ${session.status === 'billed'
+                                                <span className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wide border ${session.status === 'billed'
                                                     ? 'bg-white/5 text-gray-400 border-white/10'
                                                     : 'bg-amber-500/10 text-amber-400 border-amber-500/30 animate-pulse'
                                                   }`}>

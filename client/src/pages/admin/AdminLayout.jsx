@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor, Leaf, ShieldCheck, Lock } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Utensils, MenuSquare, Grid, BarChart3, History, LogOut, Users, Bell, Flag, XCircle, CalendarDays, Wallet, KeyRound, Percent, Menu, X, Monitor, Leaf, ShieldCheck, Lock, RotateCcw, AlertTriangle } from 'lucide-react';
 import { io } from 'socket.io-client';
 import api from '../../api';
 import PinSwitchModal from '../../components/common/PinSwitchModal';
@@ -86,8 +86,12 @@ const AdminLayout = () => {
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pureVeg, setPureVeg] = useState(false);
+  const [dietaryMode, setDietaryMode] = useState('all'); // 'pure_veg' | 'veg_jain' | 'all'
   const [nonVegDishCount, setNonVegDishCount] = useState(0);
   const [updatingPureVeg, setUpdatingPureVeg] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetOptions, setResetOptions] = useState({ clearMenu: false, clearHistoryAndBilling: true });
+  const [resettingStore, setResettingStore] = useState(false);
   const [license, setLicense] = useState({ features: {}, limits: {} });
   const [usage, setUsage] = useState({});
   const [costPriceStatus, setCostPriceStatus] = useState({ reportsUnlocked: true, pendingCount: 0, totalDishes: 0 });
@@ -99,63 +103,73 @@ const AdminLayout = () => {
       const res = await api.get('/settings');
       const d = res.data?.data || {};
       const nextPureVeg = Boolean(d.pureVeg);
+      const nextDietaryMode = d.dietaryMode || (nextPureVeg ? 'pure_veg' : 'all');
       setPureVeg(nextPureVeg);
+      setDietaryMode(nextDietaryMode);
       setNonVegDishCount(Number(d.nonVegDishCount) || 0);
       if (d.features || d.limits) {
         setLicense({ features: d.features || {}, limits: d.limits || {} });
       }
       if (d.usage) setUsage(d.usage);
       if (d.costPriceStatus) setCostPriceStatus(d.costPriceStatus);
-      return { pureVeg: nextPureVeg, nonVegDishCount: Number(d.nonVegDishCount) || 0 };
+      return { pureVeg: nextPureVeg, dietaryMode: nextDietaryMode, nonVegDishCount: Number(d.nonVegDishCount) || 0 };
     } catch (e) {
       console.error('Error fetching restaurant settings:', e);
-      return { pureVeg, nonVegDishCount };
+      return { pureVeg, dietaryMode, nonVegDishCount };
     }
   }, []);
 
   const canChangePureVeg = role === 'superadmin' || (role === 'admin' && license.features?.pureVegToggle !== false);
 
-  const handleSetPureVeg = async (targetPureVeg) => {
-    if (!canChangePureVeg || targetPureVeg === pureVeg || updatingPureVeg) return;
+  const handleSetDietaryMode = async (targetMode) => {
+    if (!canChangePureVeg || targetMode === dietaryMode || updatingPureVeg) return;
 
     const latest = await fetchSettingsState();
     const hiddenCount = latest.nonVegDishCount || 0;
+    const targetIsVegOnly = targetMode === 'pure_veg' || targetMode === 'veg_jain';
+    const currentIsVegOnly = latest.pureVeg;
 
-    const confirmed = targetPureVeg
-      ? await showConfirm(
-          hiddenCount > 0
-            ? `You currently have ${hiddenCount} non-veg dish${hiddenCount === 1 ? '' : 'es'} in your menu.\n\nEnabling Pure Veg mode will hide all non-veg dishes and Veg/Non-Veg options across Admin Menu, KDS Dish Assignment, Staff POS, and Customer Menu, and lock new dishes to Veg.\n\nNo dishes will be deleted — turning Pure Veg off later restores them automatically.`
-            : 'Non-veg options and Veg/Non-Veg filters will be hidden across Admin, POS, and Customer menus, and new dishes will be locked to Veg.',
-          {
-            title: 'Enable Pure Veg Mode?',
-            confirmLabel: 'Enable Pure Veg',
-            cancelLabel: 'Cancel'
-          }
-        )
-      : await showConfirm(
-          hiddenCount > 0
-            ? `Switching to Veg & Non-Veg mode will restore Veg/Non-Veg options everywhere and make ${hiddenCount} previously hidden non-veg dish${hiddenCount === 1 ? '' : 'es'} visible again.`
-            : 'Switching to Veg & Non-Veg mode will allow adding and filtering both Veg and Non-Veg dishes.',
-          {
-            title: 'Enable Veg & Non-Veg Mode?',
-            confirmLabel: 'Enable Both',
-            cancelLabel: 'Cancel'
-          }
-        );
+    let confirmed = true;
+    if (targetIsVegOnly && !currentIsVegOnly) {
+      const modeLabel = targetMode === 'veg_jain' ? 'Veg & Jain' : 'Pure Veg';
+      confirmed = await showConfirm(
+        hiddenCount > 0
+          ? `You currently have ${hiddenCount} non-veg dish${hiddenCount === 1 ? '' : 'es'} in your menu.\n\nEnabling ${modeLabel} mode will hide all non-veg dishes, remove Veg badges on dish cards, and lock new dishes to Veg.\n\nNo dishes will be deleted — switching back to Veg & Non-Veg restores them.`
+          : `Non-veg options and redundant Veg dish labels will be hidden across Admin, POS, and Customer menus in ${modeLabel} mode.`,
+        {
+          title: `Enable ${modeLabel} Mode?`,
+          confirmLabel: `Enable ${modeLabel}`,
+          cancelLabel: 'Cancel'
+        }
+      );
+    } else if (!targetIsVegOnly && currentIsVegOnly) {
+      confirmed = await showConfirm(
+        hiddenCount > 0
+          ? `Switching to Veg & Non-Veg mode will restore Veg/Non-Veg options everywhere and make ${hiddenCount} previously hidden non-veg dish${hiddenCount === 1 ? '' : 'es'} visible again.`
+          : 'Switching to Veg & Non-Veg mode will allow adding and filtering both Veg and Non-Veg dishes.',
+        {
+          title: 'Enable Veg & Non-Veg Mode?',
+          confirmLabel: 'Enable Both',
+          cancelLabel: 'Cancel'
+        }
+      );
+    }
 
     if (!confirmed) return;
 
     setUpdatingPureVeg(true);
     try {
-      const res = await api.put('/settings', { pureVeg: targetPureVeg });
+      const res = await api.put('/settings', { dietaryMode: targetMode });
       const saved = res.data?.data || {};
       const nextPureVeg = Boolean(saved.pureVeg);
+      const nextDietaryMode = saved.dietaryMode || targetMode;
       const nextCount = Number(saved.nonVegDishCount) || 0;
       setPureVeg(nextPureVeg);
+      setDietaryMode(nextDietaryMode);
       setNonVegDishCount(nextCount);
       window.dispatchEvent(
         new CustomEvent('restaurantConfigUpdated', {
-          detail: { pureVeg: nextPureVeg, nonVegDishCount: nextCount }
+          detail: { pureVeg: nextPureVeg, dietaryMode: nextDietaryMode, nonVegDishCount: nextCount }
         })
       );
     } catch (err) {
@@ -167,6 +181,44 @@ const AdminLayout = () => {
       setUpdatingPureVeg(false);
     }
   };
+
+  const handleConfirmStoreReset = async () => {
+    if (!resetOptions.clearMenu && !resetOptions.clearHistoryAndBilling) {
+      return showAlert('Please select at least one option to reset.', { title: 'Select Option' });
+    }
+    setResettingStore(true);
+    try {
+      const res = await api.post('/settings/reset-store-data', resetOptions);
+      setShowResetModal(false);
+      await fetchSettingsState();
+      window.dispatchEvent(new CustomEvent('storeDataReset', { detail: res.data?.data || resetOptions }));
+      await showAlert(res.data?.message || 'Store data reset completed cleanly.', {
+        title: 'Reset Complete'
+      });
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to reset store data.', {
+        title: 'Reset Failed',
+        danger: true
+      });
+    } finally {
+      setResettingStore(false);
+    }
+  };
+
+  useEffect(() => {
+    const openResetHandler = (e) => {
+      const detail = e?.detail;
+      if (detail && typeof detail === 'object') {
+        setResetOptions({
+          clearMenu: Boolean(detail.clearMenu),
+          clearHistoryAndBilling: Boolean(detail.clearHistoryAndBilling)
+        });
+      }
+      setShowResetModal(true);
+    };
+    window.addEventListener('openStoreResetModal', openResetHandler);
+    return () => window.removeEventListener('openStoreResetModal', openResetHandler);
+  }, []);
 
   useEffect(() => {
     helpRequestsRef.current = helpRequests;
@@ -227,13 +279,15 @@ const AdminLayout = () => {
     socket.on('settings:restaurantUpdated', (payload) => {
       if (!payload) return;
       const nextPureVeg = Boolean(payload.pureVeg);
+      const nextDietaryMode = payload.dietaryMode || (nextPureVeg ? 'pure_veg' : 'all');
       setPureVeg(nextPureVeg);
+      setDietaryMode(nextDietaryMode);
       if (payload.nonVegDishCount !== undefined) {
         setNonVegDishCount(Number(payload.nonVegDishCount) || 0);
       }
       window.dispatchEvent(
         new CustomEvent('restaurantConfigUpdated', {
-          detail: { pureVeg: nextPureVeg, nonVegDishCount: Number(payload.nonVegDishCount) || 0 }
+          detail: { pureVeg: nextPureVeg, dietaryMode: nextDietaryMode, nonVegDishCount: Number(payload.nonVegDishCount) || 0 }
         })
       );
     });
@@ -412,8 +466,17 @@ const AdminLayout = () => {
         })}
       </nav>
 
-      {/* Quick Switch PIN + Logout */}
+      {/* Quick Switch PIN + Store Reset + Logout */}
       <div className="p-3 border-t border-white/5 space-y-1">
+        {(role === 'admin' || role === 'superadmin') && (
+          <button
+            onClick={() => { if (onNavClick) onNavClick(); setShowResetModal(true); }}
+            className="flex items-center gap-3 w-full px-4 py-2 text-rose-300/90 hover:text-rose-200 hover:bg-rose-500/10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-rose-500/20 cursor-pointer"
+          >
+            <RotateCcw size={15} />
+            Reset / New Session
+          </button>
+        )}
         <button
           onClick={() => { if (onNavClick) onNavClick(); setShowPinSwitch(true); }}
           className="flex items-center gap-3 w-full px-4 py-2.5 text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-amber-500/20 cursor-pointer"
@@ -492,30 +555,42 @@ const AdminLayout = () => {
               </Link>
             )}
 
-            {/* Restaurant Diet Mode Toggle (Pure Veg vs Veg & Non-Veg) */}
+            {/* Restaurant Diet Mode Toggle (Pure Veg | Veg & Jain | Veg & Non-Veg) */}
             <div
-              className="flex items-center bg-[#151515] border border-white/10 rounded-full p-0.5 shadow-inner"
-              title={canChangePureVeg ? 'Set whether restaurant is Pure Veg or Veg & Non-Veg' : 'Food mode is locked by Super Admin'}
+              className="flex items-center bg-[#151515] border border-white/10 rounded-full p-0.5 shadow-inner flex-wrap"
+              title={canChangePureVeg ? 'Set restaurant food mode: Pure Veg, Veg & Jain, or Veg & Non-Veg' : 'Food mode is locked by Super Admin'}
             >
               <button
                 type="button"
                 disabled={!canChangePureVeg || updatingPureVeg}
-                onClick={() => handleSetPureVeg(true)}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
-                  pureVeg
+                onClick={() => handleSetDietaryMode('pure_veg')}
+                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                  dietaryMode === 'pure_veg'
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
                     : 'text-gray-400 hover:text-gray-200 border border-transparent'
                 } ${!canChangePureVeg ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
               >
-                <Leaf size={12} className={pureVeg ? 'text-emerald-400' : 'text-gray-500'} />
+                <Leaf size={11} className={dietaryMode === 'pure_veg' ? 'text-emerald-400' : 'text-gray-500'} />
                 <span>Pure Veg</span>
               </button>
               <button
                 type="button"
                 disabled={!canChangePureVeg || updatingPureVeg}
-                onClick={() => handleSetPureVeg(false)}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition-all ${
-                  !pureVeg
+                onClick={() => handleSetDietaryMode('veg_jain')}
+                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                  dietaryMode === 'veg_jain'
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_12px_rgba(20,184,166,0.25)]'
+                    : 'text-gray-400 hover:text-gray-200 border border-transparent'
+                } ${!canChangePureVeg ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                <span>Veg &amp; Jain</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canChangePureVeg || updatingPureVeg}
+                onClick={() => handleSetDietaryMode('all')}
+                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                  dietaryMode === 'all'
                     ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
                     : 'text-gray-400 hover:text-gray-200 border border-transparent'
                 } ${!canChangePureVeg ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
@@ -560,9 +635,92 @@ const AdminLayout = () => {
               </div>
             </div>
           ) : (
-            <Outlet context={{ pureVeg, nonVegDishCount, license, usage, costPriceStatus, refreshRestaurantSettings: fetchSettingsState }} />
+            <Outlet context={{ pureVeg, dietaryMode, nonVegDishCount, license, usage, costPriceStatus, refreshRestaurantSettings: fetchSettingsState }} />
           )}
         </div>
+
+        {/* Store Reset / Start New Session Modal */}
+        {showResetModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[110] flex items-center justify-center p-4" onClick={() => !resettingStore && setShowResetModal(false)}>
+            <div className="bg-[#0f0f0f] border border-rose-500/30 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div className="px-6 py-5 border-b border-white/10 flex justify-between items-center bg-rose-500/5">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-rose-500/15 text-rose-400">
+                    <AlertTriangle size={18} />
+                  </div>
+                  <div>
+                    <h3 className="font-serif font-black text-lg text-white">Reset Store / Start New Session</h3>
+                    <p className="text-[11px] text-gray-400">Permanently clear selected data. Tables, Staff, Users &amp; Settings stay safe.</p>
+                  </div>
+                </div>
+                <button onClick={() => !resettingStore && setShowResetModal(false)} className="p-1.5 rounded-full bg-white/5 text-gray-400 hover:text-white">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-3">
+                <label className="flex items-start gap-3 p-4 rounded-2xl border border-white/10 bg-white/[0.03] hover:border-rose-500/30 cursor-pointer transition-all">
+                  <input
+                    type="checkbox"
+                    checked={resetOptions.clearHistoryAndBilling}
+                    onChange={e => setResetOptions(prev => ({ ...prev, clearHistoryAndBilling: e.target.checked }))}
+                    className="accent-rose-500 w-4 h-4 mt-0.5 shrink-0"
+                  />
+                  <div>
+                    <p className="font-bold text-sm text-gray-100">Start Fresh Session (Clear Orders, KOT, Billing &amp; Shifts)</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Clears all active/past Orders, Billing records, KOT History, Cash Register shifts, Payouts, Cancellations, Feedback, and Customer Reports; marks all tables Free and restarts from #1.
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-4 rounded-2xl border border-white/10 bg-white/[0.03] hover:border-rose-500/30 cursor-pointer transition-all">
+                  <input
+                    type="checkbox"
+                    checked={resetOptions.clearMenu}
+                    onChange={e => setResetOptions(prev => ({ ...prev, clearMenu: e.target.checked }))}
+                    className="accent-rose-500 w-4 h-4 mt-0.5 shrink-0"
+                  />
+                  <div>
+                    <p className="font-bold text-sm text-gray-100">Clear Whole Menu (Dishes, Categories, Sizes &amp; Add-ons)</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Removes every dish, size, add-on, and category so you can upload a brand-new menu from scratch via Excel Import.
+                    </p>
+                  </div>
+                </label>
+
+                <div className="pt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetOptions({ clearMenu: true, clearHistoryAndBilling: true })}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[11px] font-bold hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    Select Full Fresh Start (Menu + Everything)
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-6 py-4 border-t border-white/10 bg-[#0b0b0b] flex justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={resettingStore}
+                  onClick={() => setShowResetModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-gray-300 text-xs font-bold hover:bg-white/10 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={resettingStore || (!resetOptions.clearMenu && !resetOptions.clearHistoryAndBilling)}
+                  onClick={handleConfirmStoreReset}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-40"
+                >
+                  {resettingStore ? 'Resetting...' : 'Confirm Reset'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <AppDialog dialogState={dialogState} closeDialog={closeDialog} />
 

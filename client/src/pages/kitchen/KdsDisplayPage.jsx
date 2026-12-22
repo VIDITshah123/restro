@@ -7,9 +7,15 @@ import { io } from 'socket.io-client';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Clock, ChefHat, CheckCircle2, History, ShoppingBag, Bike, Globe,
-  XCircle, Lock, LogOut, AlertCircle, Monitor, ArrowRight
+  XCircle, Lock, LogOut, AlertCircle, Monitor, ArrowRight, BellRing, BellOff
 } from 'lucide-react';
 import { KDS_TOKEN_KEY } from './KdsPinPortal';
+import {
+  getNotificationPermission,
+  requestKdsNotificationPermission,
+  ensureKdsServiceWorker,
+  showKotPushNotification
+} from '../../utils/kdsNotifications';
 
 const STATUS_CONFIG = {
   received: {
@@ -219,6 +225,16 @@ const KdsDisplayPage = () => {
   const [historyKots, setHistoryKots] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
+
+  useEffect(() => {
+    ensureKdsServiceWorker();
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    const next = await requestKdsNotificationPermission();
+    setNotifPermission(next);
+  };
 
   const isAdminSession = Boolean(adminToken && (userRole === 'admin' || userRole === 'manager'));
   const activeBearer = kdsToken || (isAdminSession ? adminToken : '');
@@ -300,6 +316,22 @@ const KdsDisplayPage = () => {
       if (kotStation === stationInfo.name) {
         setKots((prev) => (prev.some((k) => k.id === newKot.id) ? prev : [...prev, newKot]));
         playChime();
+        const tableLabel = newKot.order_type === 'takeaway'
+          ? 'Takeaway'
+          : newKot.order_type === 'delivery'
+            ? 'Delivery'
+            : (newKot.table_number || newKot.tableNumber || 'Table');
+        const itemsSummary = (newKot.items || [])
+          .slice(0, 4)
+          .map((it) => `${it.quantity}x ${it.name}`)
+          .join(', ');
+        showKotPushNotification({
+          kotNumber: newKot.kot_number || `KOT #${newKot.id}`,
+          stationName: stationInfo.name,
+          tableLabel,
+          itemsSummary,
+          url: `/kds/${slug}`
+        });
       }
     },
     (update) => {
@@ -342,6 +374,10 @@ const KdsDisplayPage = () => {
     }
     setVerifying(true);
     try {
+      if (notifPermission === 'default') {
+        const perm = await requestKdsNotificationPermission();
+        setNotifPermission(perm);
+      }
       const res = await api.post('/kds/auth/verify-pin', { pin: pinInput, slug });
       const { token } = res.data.data;
       sessionStorage.setItem(KDS_TOKEN_KEY(slug), token);
@@ -397,6 +433,36 @@ const KdsDisplayPage = () => {
             </h1>
             <p className="text-xs text-gray-500 mt-1">Enter this display&apos;s PIN to view live tickets</p>
           </div>
+
+          {notifPermission !== 'unsupported' && (
+            <div className={`p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs ${
+              notifPermission === 'granted'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : notifPermission === 'denied'
+                  ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            }`}>
+              <div className="flex items-center gap-2 min-w-0">
+                {notifPermission === 'denied' ? <BellOff size={14} className="shrink-0" /> : <BellRing size={14} className="shrink-0" />}
+                <span>
+                  {notifPermission === 'granted'
+                    ? 'Background Chrome alerts enabled.'
+                    : notifPermission === 'denied'
+                      ? 'Notifications blocked in browser.'
+                      : 'Allow Chrome push notifications for new KOTs.'}
+                </span>
+              </div>
+              {notifPermission === 'default' && (
+                <button
+                  type="button"
+                  onClick={handleEnableNotifications}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-black text-[11px] shrink-0 cursor-pointer"
+                >
+                  Allow
+                </button>
+              )}
+            </div>
+          )}
 
           <form onSubmit={handleVerifyStationPin} className="space-y-3.5">
             <input
@@ -462,6 +528,23 @@ const KdsDisplayPage = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {notifPermission !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={handleEnableNotifications}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
+                notifPermission === 'granted'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                  : notifPermission === 'denied'
+                    ? 'bg-red-500/10 text-red-300 border-red-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+              }`}
+              title="Browser push notifications for incoming KOTs"
+            >
+              {notifPermission === 'denied' ? <BellOff size={13} /> : <BellRing size={13} />}
+              {notifPermission === 'granted' ? 'Alerts On' : notifPermission === 'denied' ? 'Alerts Blocked' : 'Enable Alerts'}
+            </button>
+          )}
           <button
             onClick={() => setShowHistory((h) => !h)}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-colors ${

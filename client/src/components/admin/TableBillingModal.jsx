@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Receipt, Loader2, Printer, Flag, Globe, MapPin, Phone, User,
-  Tag, Gift, MessageCircle, Copy, Check, ExternalLink, Percent
+  Tag, Gift, MessageCircle, Check, Percent, Download
 } from 'lucide-react';
 import { toISTFull } from '../../lib/utils';
 import ThermalReceipt from './ThermalReceipt';
 import { computeTaxesAndCharges, DEFAULT_BILLING_CONFIG } from '../../utils/taxConfig';
+import { downloadInvoicePdf, shareInvoicePdfWhatsApp } from '../../utils/invoicePdf';
 
 const DISCOUNT_REASONS = [
   'Owner Comp',
@@ -47,7 +48,7 @@ const TableBillingModal = ({
   const [discountError, setDiscountError] = useState('');
 
   const [whatsappPhone, setWhatsappPhone] = useState('');
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState('');
 
   useEffect(() => {
     if (isOpen) {
@@ -57,7 +58,7 @@ const TableBillingModal = ({
       setCustomDiscountReason('');
       setCouponCode('');
       setDiscountError('');
-      setCopiedLink(false);
+      setPdfNotice('');
     }
   }, [isOpen, selectedTarget?.id]);
 
@@ -107,37 +108,22 @@ const TableBillingModal = ({
     ?.flatMap(o => o.kot_numbers || (o.kot_number ? [o.kot_number] : []))
     .filter(Boolean) || [];
 
-  const receiptUrl = settledReceipt
-    ? `${window.location.origin}/receipt/${settledReceipt.sessionId}`
-    : '';
-
-  const handleSendWhatsApp = () => {
+  const handleDownloadPdf = () => {
     if (!settledReceipt) return;
-    const cleanPhone = whatsappPhone.replace(/\D/g, '');
-    const formattedPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const lines = [
-      `Thank you for dining with *Yummy Bites*!`,
-      `Channel: ${settledReceipt.tableLabel}`,
-      settledReceipt.discountAmount > 0 ? `Discount Applied: -₹${settledReceipt.discountAmount}` : null,
-      `*Total Paid: ₹${settledReceipt.grandTotal}* (${settledReceipt.paymentMethod})`,
-      ``,
-      `View your itemized receipt & share quick feedback:`,
-      receiptUrl
-    ].filter(Boolean).join('\n');
-
-    const waUrl = formattedPhone
-      ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(lines)}`
-      : `https://wa.me/?text=${encodeURIComponent(lines)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    const filename = downloadInvoicePdf(settledReceipt);
+    setPdfNotice(`Saved PDF: ${filename}`);
   };
 
-  const handleCopyLink = async () => {
-    if (!receiptUrl) return;
-    try {
-      await navigator.clipboard.writeText(receiptUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
-    } catch { }
+  const handleSendWhatsApp = async () => {
+    if (!settledReceipt) return;
+    const result = await shareInvoicePdfWhatsApp(settledReceipt, whatsappPhone);
+    if (!result?.cancelled) {
+      setPdfNotice(
+        result.sharedNatively
+          ? `Shared ${result.filename}`
+          : `Downloaded ${result.filename} — attach it directly in the opened WhatsApp chat.`
+      );
+    }
   };
 
   return (
@@ -170,7 +156,7 @@ const TableBillingModal = ({
                       : billing?.tableLabel || selectedTarget?.data?.table_number || 'Table Billing'}
                   </h2>
                   <p className="text-[11px] text-amber-500/70 uppercase tracking-widest font-bold">
-                    {settledReceipt ? 'WhatsApp Digital Receipt & Review Funnel' : 'Bill Preview, Discounts & Settlement'}
+                    {settledReceipt ? 'PDF Invoice & WhatsApp Share' : 'Bill Preview, Discounts & Settlement'}
                   </p>
                 </div>
               </div>
@@ -197,11 +183,20 @@ const TableBillingModal = ({
                 </div>
 
                 <div className="bg-[#141414] border border-white/10 rounded-2xl p-5 space-y-4">
-                  <div className="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase tracking-widest">
-                    <MessageCircle size={15} /> Send Digital Receipt & Google Review Link
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase tracking-widest">
+                      <Receipt size={15} /> Invoice PDF &amp; WhatsApp Delivery
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Download PDF
+                    </button>
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    4–5★ customer ratings route straight to Google Maps Reviews; 1–3★ ratings are captured privately in your Admin Reports so issues get fixed before public reviews.
+                    Generates an itemized PDF invoice directly on your device — zero web links needed. Send it on WhatsApp only if you choose below.
                   </p>
 
                   <div>
@@ -217,25 +212,11 @@ const TableBillingModal = ({
                     />
                   </div>
 
-                  <div className="flex items-center gap-2 bg-[#0a0a0a] border border-white/5 rounded-xl px-3 py-2 text-xs font-mono text-gray-400">
-                    <span className="truncate flex-1">{receiptUrl}</span>
-                    <button
-                      type="button"
-                      onClick={handleCopyLink}
-                      className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-200 flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      {copiedLink ? <Check size={12} className="text-green-400" /> : <Copy size={12} />}
-                      {copiedLink ? 'Copied' : 'Copy'}
-                    </button>
-                    <a
-                      href={receiptUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-amber-400 flex items-center gap-1 shrink-0"
-                    >
-                      <ExternalLink size={12} /> Open
-                    </a>
-                  </div>
+                  {pdfNotice && (
+                    <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium">
+                      {pdfNotice}
+                    </div>
+                  )}
 
                   <div className="flex gap-3 pt-1">
                     <button
@@ -243,7 +224,7 @@ const TableBillingModal = ({
                       onClick={handleSendWhatsApp}
                       className="flex-1 py-3 rounded-xl bg-gradient-to-r from-green-600 to-emerald-500 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(34,197,94,0.25)]"
                     >
-                      <MessageCircle size={15} /> Send via WhatsApp
+                      <MessageCircle size={15} /> Send PDF via WhatsApp
                     </button>
                     <button
                       type="button"

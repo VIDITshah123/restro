@@ -6,6 +6,8 @@ import api from '../../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toIST } from '../../lib/utils';
 import { ArrowLeft, ChefHat, UtensilsCrossed, CheckCircle, Clock, Bike, Receipt, ShoppingBag } from 'lucide-react';
+import { io } from 'socket.io-client';
+import { getMenuTheme } from '../../utils/menuThemes';
 
 const STATUS_STEPS = [
   { key: 'received',  label: 'Order Placed',    desc: 'Sent to kitchen',              icon: ShoppingBag },
@@ -22,25 +24,49 @@ const OrderStatusPage = () => {
   const { currentOrder } = useOrderStore();
   const [orderDetails, setOrderDetails] = useState(null);
   const [billRequested, setBillRequested] = useState(false);
+  const [menuThemeKey, setMenuThemeKey] = useState('midnight_gold');
+  const [customThemes, setCustomThemes] = useState([]);
+  const [presetOverrides, setPresetOverrides] = useState({});
 
   useEffect(() => {
-    const fetchOrder = async () => {
+    const fetchOrderAndTheme = async () => {
       try {
-        const res = await api.get(`/orders/${orderId}`);
+        const [res, cfgRes] = await Promise.all([
+          api.get(`/orders/${orderId}`),
+          api.get('/settings/billing-config').catch(() => null)
+        ]);
         setOrderDetails(res.data.data);
+        const cfg = cfgRes?.data?.data;
+        if (cfg?.menuTheme) setMenuThemeKey(cfg.menuTheme);
+        if (Array.isArray(cfg?.customThemes)) setCustomThemes(cfg.customThemes);
+        if (cfg?.presetOverrides) setPresetOverrides(cfg.presetOverrides);
       } catch (err) {
         console.error(err);
       }
     };
-    fetchOrder();
+    fetchOrderAndTheme();
+
+    const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+    const socket = io(`${SOCKET_URL}/customer`);
+    const applyThemePayload = (payload) => {
+      if (payload?.menuTheme) setMenuThemeKey(payload.menuTheme);
+      if (Array.isArray(payload?.customThemes)) setCustomThemes(payload.customThemes);
+      if (payload?.presetOverrides) setPresetOverrides(payload.presetOverrides);
+    };
+    socket.on('settings:restaurantUpdated', applyThemePayload);
+    socket.on('settings:billingUpdated', applyThemePayload);
+    return () => socket.disconnect();
   }, [orderId]);
 
+  const theme = getMenuTheme(menuThemeKey, customThemes, presetOverrides);
+  const s = theme.styles || {};
+
   if (!orderDetails) return (
-    <div className="min-h-screen bg-[#0d0d0d] flex flex-col items-center justify-center text-gray-400 font-sans">
+    <div className={`min-h-screen flex flex-col items-center justify-center font-sans ${theme.pageBg}`} style={s.pageStyle}>
       <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}>
-        <Clock size={40} className="text-amber-500/50" />
+        <Clock size={40} className={`opacity-50 ${theme.priceText}`} style={s.priceStyle} />
       </motion.div>
-      <p className="mt-4 text-sm uppercase tracking-widest text-gray-600">Loading status…</p>
+      <p className={`mt-4 text-sm uppercase tracking-widest ${theme.cardMuted}`} style={s.cardMutedStyle}>Loading status…</p>
     </div>
   );
 
@@ -68,22 +94,23 @@ const OrderStatusPage = () => {
   const activeGlow = glowColors[activeStatus] || 'rgba(251,191,36,0.1)';
 
   return (
-    <div className="min-h-screen bg-[#0d0d0d] pb-32 font-sans selection:bg-amber-900 text-gray-200">
+    <div className={`min-h-screen pb-32 font-sans transition-colors duration-300 ${theme.pageBg}`} style={s.pageStyle}>
 
       {/* Header */}
-      <header className="sticky top-0 backdrop-blur-xl bg-[#0d0d0d]/80 border-b border-white/5 z-50 px-5 py-4 flex items-center justify-between">
+      <header className={`sticky top-0 backdrop-blur-xl border-b z-50 px-5 py-4 flex items-center justify-between ${theme.headerBg}`} style={s.headerStyle}>
         <motion.button
           whileTap={{ scale: 0.9 }}
           onClick={() => navigate(`/menu/${orderDetails.table_id}`)}
-          className="p-2.5 bg-white/5 rounded-full hover:bg-white/10 border border-white/10 transition-all text-gray-300 hover:text-amber-500"
+          className={`p-2.5 rounded-full border transition-all cursor-pointer ${theme.secondaryCta}`}
+          style={s.secondaryCtaStyle}
         >
           <ArrowLeft size={20} strokeWidth={1.5} />
         </motion.button>
         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="text-center">
-          <h1 className="text-xl font-serif font-black bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-600 bg-clip-text text-transparent tracking-tight">
+          <h1 className={`text-xl font-serif font-black tracking-tight ${theme.brandTitle}`} style={s.brandStyle}>
             Track Order
           </h1>
-          <p className="text-xs text-amber-500/60 uppercase tracking-widest mt-0.5 font-medium">
+          <p className={`text-xs uppercase tracking-widest mt-0.5 font-medium ${theme.subAccentText}`} style={s.subAccentStyle}>
             Order #{orderId}
           </p>
         </motion.div>
@@ -95,8 +122,8 @@ const OrderStatusPage = () => {
         {/* Live Status Hero Card */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-          className="relative rounded-3xl border border-white/10 overflow-hidden"
-          style={{ background: `radial-gradient(ellipse at center, ${activeGlow} 0%, transparent 70%), #111` }}
+          className={`relative rounded-3xl border overflow-hidden ${theme.cardBg}`}
+          style={s.cardStyle}
         >
           <div className="px-6 py-8 text-center">
             {activeIndex >= 0 && (() => {
@@ -108,13 +135,13 @@ const OrderStatusPage = () => {
                   transition={{ type: 'spring', stiffness: 250, damping: 18 }}
                   className="flex flex-col items-center"
                 >
-                  <div className="w-24 h-24 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mb-5 shadow-[0_0_30px_rgba(251,191,36,0.15)]">
-                    <ActiveIcon size={44} className="text-amber-500" strokeWidth={1.2} />
+                  <div className={`w-24 h-24 rounded-full border flex items-center justify-center mb-5 ${theme.modalSurface}`} style={s.modalSurfaceStyle}>
+                    <ActiveIcon size={44} className={theme.priceText} style={s.priceStyle} strokeWidth={1.2} />
                   </div>
-                  <h2 className="text-3xl font-serif font-black text-gray-100 tracking-wide mb-1">
+                  <h2 className={`text-3xl font-serif font-black tracking-wide mb-1 ${theme.cardText}`} style={s.cardTextStyle}>
                     {STATUS_STEPS[activeIndex].label}
                   </h2>
-                  <p className="text-gray-400 text-sm font-medium">
+                  <p className={`text-sm font-medium ${theme.cardMuted}`} style={s.cardMutedStyle}>
                     {STATUS_STEPS[activeIndex].desc}
                   </p>
                 </motion.div>
@@ -130,12 +157,13 @@ const OrderStatusPage = () => {
                   key={i}
                   initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ delay: i * 0.1 }}
                   className={`h-1.5 flex-1 rounded-full origin-left transition-all duration-700 ${
-                    i <= activeIndex ? 'bg-gradient-to-r from-amber-600 to-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.5)]' : 'bg-white/10'
+                    i <= activeIndex ? 'bg-amber-500' : 'bg-current/15'
                   }`}
+                  style={i <= activeIndex && s.primaryCtaStyle ? { backgroundColor: s.primaryCtaStyle.backgroundColor } : undefined}
                 />
               ))}
             </div>
-            <div className="flex justify-between text-[10px] text-gray-600 mt-2 uppercase tracking-widest px-0.5">
+            <div className={`flex justify-between text-[10px] mt-2 uppercase tracking-widest px-0.5 ${theme.cardMuted}`} style={s.cardMutedStyle}>
               <span>Placed</span>
               <span>Served</span>
             </div>
@@ -145,9 +173,10 @@ const OrderStatusPage = () => {
         {/* Steps Timeline */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}
-          className="bg-white/5 backdrop-blur-md rounded-2xl border border-white/5 p-6"
+          className={`rounded-2xl border p-6 ${theme.cardBg}`}
+          style={s.cardStyle}
         >
-          <h3 className="font-serif font-bold text-gray-400 text-xs uppercase tracking-widest mb-5">Kitchen Journey</h3>
+          <h3 className={`font-serif font-bold text-xs uppercase tracking-widest mb-5 ${theme.cardMuted}`} style={s.cardMutedStyle}>Kitchen Journey</h3>
           <div className="space-y-0">
             {STATUS_STEPS.map((step, index) => {
               const isCompleted = index <= activeIndex;
@@ -156,34 +185,28 @@ const OrderStatusPage = () => {
 
               return (
                 <div key={step.key} className="flex items-start gap-4 relative">
-                  {/* Connecting Line */}
                   {index < STATUS_STEPS.length - 1 && (
                     <div
                       className={`absolute left-[17px] top-9 w-[2px] h-[calc(100%+4px)] transition-all duration-700 ${
-                        index < activeIndex ? 'bg-amber-500/50' : 'bg-white/5'
+                        index < activeIndex ? 'bg-amber-500/50' : 'bg-current/10'
                       }`}
                     />
                   )}
 
-                  {/* Icon Circle */}
                   <motion.div
-                    animate={isActive ? { boxShadow: ['0 0 0px rgba(251,191,36,0)', '0 0 15px rgba(251,191,36,0.4)', '0 0 0px rgba(251,191,36,0)'] } : {}}
-                    transition={{ repeat: Infinity, duration: 2 }}
                     className={`relative w-9 h-9 rounded-full shrink-0 flex items-center justify-center z-10 border transition-all duration-500 ${
-                      isCompleted
-                        ? 'bg-amber-500/20 border-amber-500/50'
-                        : 'bg-white/5 border-white/10'
+                      isCompleted ? theme.modalSelected : theme.modalSurface
                     }`}
+                    style={isCompleted ? s.modalSelectedStyle : s.modalSurfaceStyle}
                   >
-                    <StepIcon size={16} className={isCompleted ? 'text-amber-500' : 'text-gray-600'} strokeWidth={1.5} />
+                    <StepIcon size={16} className={isCompleted ? theme.priceText : theme.cardMuted} style={isCompleted ? s.priceStyle : s.cardMutedStyle} strokeWidth={1.5} />
                   </motion.div>
 
-                  {/* Text */}
-                  <div className={`pb-7 transition-all duration-500 ${isActive ? 'opacity-100' : isCompleted ? 'opacity-70' : 'opacity-25'}`}>
-                    <h4 className={`font-bold text-base leading-tight ${isActive ? 'text-amber-400' : isCompleted ? 'text-gray-200' : 'text-gray-500'}`}>
+                  <div className={`pb-7 transition-all duration-500 ${isActive ? 'opacity-100' : isCompleted ? 'opacity-75' : 'opacity-35'}`}>
+                    <h4 className={`font-bold text-base leading-tight ${isActive ? theme.priceText : theme.cardText}`} style={isActive ? s.priceStyle : s.cardTextStyle}>
                       {step.label}
                     </h4>
-                    <p className="text-xs text-gray-500 mt-0.5 font-medium">{step.desc}</p>
+                    <p className={`text-xs mt-0.5 font-medium ${theme.cardMuted}`} style={s.cardMutedStyle}>{step.desc}</p>
                   </div>
                 </div>
               );
@@ -194,9 +217,10 @@ const OrderStatusPage = () => {
         {/* Order Summary */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }}
-          className="bg-white/5 backdrop-blur-md rounded-2xl border border-white/5 p-6"
+          className={`rounded-2xl border p-6 ${theme.cardBg}`}
+          style={s.cardStyle}
         >
-          <h3 className="font-serif font-bold text-gray-400 text-xs uppercase tracking-widest mb-5">Your Order</h3>
+          <h3 className={`font-serif font-bold text-xs uppercase tracking-widest mb-5 ${theme.cardMuted}`} style={s.cardMutedStyle}>Your Order</h3>
           <div className="space-y-3">
             {orderDetails.items.map((item, idx) => (
               <motion.div
@@ -205,18 +229,18 @@ const OrderStatusPage = () => {
                 className="flex justify-between items-center text-sm py-1"
               >
                 <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 text-xs font-black shrink-0">
+                  <span className={`w-6 h-6 rounded-full border flex items-center justify-center text-xs font-black shrink-0 ${theme.modalSelected}`} style={s.modalSelectedStyle}>
                     {item.quantity}
                   </span>
-                  <span className="text-gray-300 font-medium">{item.name}</span>
+                  <span className={`font-medium ${theme.cardText}`} style={s.cardTextStyle}>{item.name}</span>
                 </div>
-                <span className="font-black text-amber-500/90">₹{item.price * item.quantity}</span>
+                <span className={`font-black ${theme.priceText}`} style={s.priceStyle}>₹{item.price * item.quantity}</span>
               </motion.div>
             ))}
           </div>
-          <div className="border-t border-white/10 mt-5 pt-5 flex justify-between items-center">
-            <span className="font-serif text-gray-400 tracking-wider text-sm">Total</span>
-            <span className="text-2xl font-black text-amber-500">₹{orderDetails.total_amount}</span>
+          <div className="border-t border-current/10 mt-5 pt-5 flex justify-between items-center">
+            <span className={`font-serif tracking-wider text-sm ${theme.cardMuted}`} style={s.cardMutedStyle}>Total</span>
+            <span className={`text-2xl font-black ${theme.priceText}`} style={s.priceStyle}>₹{orderDetails.total_amount}</span>
           </div>
         </motion.div>
 
@@ -225,11 +249,13 @@ const OrderStatusPage = () => {
       {/* Bottom Sticky Footer */}
       <motion.div
         initial={{ y: 100 }} animate={{ y: 0 }} transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        className="fixed bottom-0 left-0 right-0 bg-[#111]/95 backdrop-blur-xl border-t border-white/10 px-5 py-4 flex gap-3 shadow-[0_-10px_40px_rgba(0,0,0,0.5)] z-50"
+        className={`fixed bottom-0 left-0 right-0 backdrop-blur-xl border-t px-5 py-4 flex gap-3 shadow-[0_-10px_40px_rgba(0,0,0,0.3)] z-50 ${theme.headerBg}`}
+        style={s.headerStyle}
       >
         <button
           onClick={() => navigate(`/menu/${orderDetails.table_id}`)}
-          className="w-1/3 bg-white/5 border border-white/10 text-gray-300 font-bold py-4 rounded-xl text-sm flex items-center justify-center hover:bg-white/10 hover:text-white transition-all uppercase tracking-wider"
+          className={`w-1/3 border font-bold py-4 rounded-xl text-sm flex items-center justify-center transition-all uppercase tracking-wider cursor-pointer ${theme.secondaryCta}`}
+          style={s.secondaryCtaStyle}
         >
           Menu
         </button>
@@ -238,7 +264,7 @@ const OrderStatusPage = () => {
             <motion.div
               key="requested"
               initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
-              className="flex-1 bg-green-500/10 border border-green-500/30 text-green-400 font-bold py-4 rounded-xl text-sm flex items-center justify-center gap-2"
+              className="flex-1 bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 font-bold py-4 rounded-xl text-sm flex items-center justify-center gap-2"
             >
               <CheckCircle size={16} /> Bill Requested!
             </motion.div>
@@ -250,9 +276,10 @@ const OrderStatusPage = () => {
               disabled={activeStatus !== 'served'}
               className={`flex-1 font-black py-4 rounded-xl text-sm flex items-center justify-center gap-2 transition-all uppercase tracking-wider ${
                 activeStatus !== 'served'
-                  ? 'bg-white/5 text-gray-600 border border-white/5 cursor-not-allowed'
-                  : 'bg-gradient-to-r from-amber-600 to-amber-500 text-black shadow-[0_0_15px_rgba(251,191,36,0.2)] hover:shadow-[0_0_25px_rgba(251,191,36,0.4)] hover:scale-[1.02]'
+                  ? 'opacity-40 border border-current/15 cursor-not-allowed'
+                  : `${theme.primaryCta} cursor-pointer`
               }`}
+              style={activeStatus === 'served' ? s.primaryCtaStyle : undefined}
             >
               <Receipt size={16} /> Request Bill
             </motion.button>

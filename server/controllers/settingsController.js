@@ -1,5 +1,14 @@
 const db = require('../db');
-const { getBillingConfig, validateAndNormalizeCharges } = require('../utils/taxConfig');
+const {
+  getBillingConfig,
+  validateAndNormalizeCharges,
+  validateAndNormalizeCustomThemes,
+  validateAndNormalizeHiddenPresets,
+  validateAndNormalizePresetOverrides,
+  normalizeTimeHHMM,
+  VALID_MENU_THEMES,
+  VALID_DIETARY_MODES
+} = require('../utils/taxConfig');
 const { getNonVegDishCount, getLicenseConfig, getUsageCounts, getCostPriceStatus } = require('../utils/restaurantConfig');
 
 const getSettings = (req, res) => {
@@ -18,8 +27,15 @@ const getSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
+        dietaryMode: billingConfig.dietaryMode,
         menuShowPhotos: billingConfig.menuShowPhotos,
         menuTheme: billingConfig.menuTheme,
+        customThemes: billingConfig.customThemes,
+        hiddenPresets: billingConfig.hiddenPresets,
+        presetOverrides: billingConfig.presetOverrides,
+        storeClosingTime: billingConfig.storeClosingTime,
+        storeClosed: billingConfig.storeClosed,
+        businessCycleStartedAt: billingConfig.businessCycleStartedAt,
         platformCommissions: billingConfig.platformCommissions,
         nonVegDishCount: getNonVegDishCount(db),
         features: billingConfig.features,
@@ -72,12 +88,16 @@ const updateSettings = (req, res) => {
       });
     }
 
-    const touchesPureVeg = updates.pureVeg !== undefined || updates.pure_veg !== undefined;
+    const touchesPureVeg =
+      updates.pureVeg !== undefined ||
+      updates.pure_veg !== undefined ||
+      updates.dietaryMode !== undefined ||
+      updates.dietary_mode !== undefined;
     if (!isSuperAdmin && touchesPureVeg && features.pureVegToggle === false) {
       return res.status(403).json({
         success: false,
         code: 'FEATURE_DISABLED',
-        message: 'Pure Veg mode toggle is locked by Super Admin.'
+        message: 'Food / dietary mode toggle is locked by Super Admin.'
       });
     }
 
@@ -89,10 +109,22 @@ const updateSettings = (req, res) => {
     }
 
     let nextPureVeg;
-    if (updates.pureVeg !== undefined) {
-      nextPureVeg = updates.pureVeg === true || String(updates.pureVeg).toLowerCase() === 'true' ? 'true' : 'false';
+    let nextDietaryMode;
+    if (updates.dietaryMode !== undefined || updates.dietary_mode !== undefined) {
+      const rawDm = String(updates.dietaryMode !== undefined ? updates.dietaryMode : updates.dietary_mode).trim().toLowerCase();
+      if (!VALID_DIETARY_MODES.has(rawDm)) {
+        return res.status(400).json({ success: false, message: 'Invalid dietaryMode. Use pure_veg, veg_jain, or all.' });
+      }
+      nextDietaryMode = rawDm;
+      nextPureVeg = (rawDm === 'pure_veg' || rawDm === 'veg_jain') ? 'true' : 'false';
+    } else if (updates.pureVeg !== undefined) {
+      const pvBool = updates.pureVeg === true || String(updates.pureVeg).toLowerCase() === 'true';
+      nextPureVeg = pvBool ? 'true' : 'false';
+      nextDietaryMode = pvBool ? 'pure_veg' : 'all';
     } else if (updates.pure_veg !== undefined) {
-      nextPureVeg = updates.pure_veg === true || String(updates.pure_veg).toLowerCase() === 'true' ? 'true' : 'false';
+      const pvBool = updates.pure_veg === true || String(updates.pure_veg).toLowerCase() === 'true';
+      nextPureVeg = pvBool ? 'true' : 'false';
+      nextDietaryMode = pvBool ? 'pure_veg' : 'all';
     }
 
     let nextMenuShowPhotos;
@@ -101,11 +133,62 @@ const updateSettings = (req, res) => {
       nextMenuShowPhotos = (rawPhotos === true || String(rawPhotos).toLowerCase() === 'true') ? 'true' : 'false';
     }
 
+    const currentBilling = getBillingConfig(db);
+    let effectiveCustomThemes = currentBilling.customThemes || [];
+    let nextCustomThemesJson;
+    if (updates.customThemes !== undefined || updates.menu_custom_themes !== undefined) {
+      const rawCT = updates.customThemes !== undefined ? updates.customThemes : updates.menu_custom_themes;
+      const parsedCT = typeof rawCT === 'string' ? JSON.parse(rawCT) : rawCT;
+      effectiveCustomThemes = validateAndNormalizeCustomThemes(parsedCT);
+      nextCustomThemesJson = JSON.stringify(effectiveCustomThemes);
+    }
+
+    let effectiveHiddenPresets = currentBilling.hiddenPresets || [];
+    let nextHiddenPresetsJson;
+    if (updates.hiddenPresets !== undefined || updates.menu_hidden_presets !== undefined) {
+      const rawHP = updates.hiddenPresets !== undefined ? updates.hiddenPresets : updates.menu_hidden_presets;
+      const parsedHP = typeof rawHP === 'string' ? JSON.parse(rawHP) : rawHP;
+      effectiveHiddenPresets = validateAndNormalizeHiddenPresets(parsedHP);
+      nextHiddenPresetsJson = JSON.stringify(effectiveHiddenPresets);
+    }
+
+    let nextPresetOverridesJson;
+    if (updates.presetOverrides !== undefined || updates.menu_preset_overrides !== undefined) {
+      const rawPO = updates.presetOverrides !== undefined ? updates.presetOverrides : updates.menu_preset_overrides;
+      const parsedPO = typeof rawPO === 'string' ? JSON.parse(rawPO) : rawPO;
+      const normalizedPO = validateAndNormalizePresetOverrides(parsedPO);
+      nextPresetOverridesJson = JSON.stringify(normalizedPO);
+    }
+
+    let nextStoreClosingTime;
+    if (updates.storeClosingTime !== undefined || updates.store_closing_time !== undefined) {
+      const rawTime = updates.storeClosingTime !== undefined ? updates.storeClosingTime : updates.store_closing_time;
+      nextStoreClosingTime = normalizeTimeHHMM(rawTime, '04:00');
+    }
+
+    let nextStoreClosed;
+    if (updates.storeClosed !== undefined || updates.store_is_closed !== undefined) {
+      const rawClosed = updates.storeClosed !== undefined ? updates.storeClosed : updates.store_is_closed;
+      nextStoreClosed = (rawClosed === true || String(rawClosed).toLowerCase() === 'true') ? 'true' : 'false';
+    }
+
+    const shouldCloseCycle = Boolean(updates.closeBusinessCycle || updates.startNewBusinessCycle);
+
     let nextMenuTheme;
+    const hiddenPresetSet = new Set(effectiveHiddenPresets);
     if (updates.menuTheme !== undefined || updates.menu_theme !== undefined) {
       const rawTheme = String(updates.menuTheme !== undefined ? updates.menuTheme : updates.menu_theme).trim();
-      if (['midnight_gold', 'ivory_bistro', 'botanical_fresh'].includes(rawTheme)) {
+      const allowedCustomIds = new Set(effectiveCustomThemes.map(t => t.id));
+      if ((VALID_MENU_THEMES.has(rawTheme) && !hiddenPresetSet.has(rawTheme)) || allowedCustomIds.has(rawTheme)) {
         nextMenuTheme = rawTheme;
+      } else {
+        nextMenuTheme = 'midnight_gold';
+      }
+    } else if (nextCustomThemesJson !== undefined || nextHiddenPresetsJson !== undefined) {
+      const allowedCustomIds = new Set(effectiveCustomThemes.map(t => t.id));
+      const activeIsPreset = VALID_MENU_THEMES.has(currentBilling.menuTheme) && !hiddenPresetSet.has(currentBilling.menuTheme);
+      if (!activeIsPreset && !allowedCustomIds.has(currentBilling.menuTheme)) {
+        nextMenuTheme = 'midnight_gold';
       }
     }
 
@@ -151,11 +234,33 @@ const updateSettings = (req, res) => {
       if (nextPureVeg !== undefined) {
         upsert.run('pure_veg', nextPureVeg);
       }
+      if (nextDietaryMode !== undefined) {
+        upsert.run('dietary_mode', nextDietaryMode);
+      }
       if (nextMenuShowPhotos !== undefined) {
         upsert.run('menu_show_photos', nextMenuShowPhotos);
       }
+      if (nextCustomThemesJson !== undefined) {
+        upsert.run('menu_custom_themes', nextCustomThemesJson);
+      }
+      if (nextHiddenPresetsJson !== undefined) {
+        upsert.run('menu_hidden_presets', nextHiddenPresetsJson);
+      }
+      if (nextPresetOverridesJson !== undefined) {
+        upsert.run('menu_preset_overrides', nextPresetOverridesJson);
+      }
       if (nextMenuTheme !== undefined) {
         upsert.run('menu_theme', nextMenuTheme);
+      }
+      if (nextStoreClosingTime !== undefined) {
+        upsert.run('store_closing_time', nextStoreClosingTime);
+      }
+      if (nextStoreClosed !== undefined) {
+        upsert.run('store_is_closed', nextStoreClosed);
+      }
+      if (shouldCloseCycle) {
+        const nowUtc = new Date().toISOString().replace('T', ' ').substring(0, 19);
+        upsert.run('business_cycle_started_at', nowUtc);
       }
       if (nextPlatformCommissionsJson !== undefined) {
         upsert.run('platform_commissions', nextPlatformCommissionsJson);
@@ -176,12 +281,19 @@ const updateSettings = (req, res) => {
       req.io.of('/waiter').emit('settings:billingUpdated', billingConfig);
       req.io.of('/customer').emit('settings:billingUpdated', billingConfig);
 
-      if (nextPureVeg !== undefined || nextMenuShowPhotos !== undefined || nextMenuTheme !== undefined) {
+      if (nextPureVeg !== undefined || nextDietaryMode !== undefined || nextMenuShowPhotos !== undefined || nextMenuTheme !== undefined || nextCustomThemesJson !== undefined || nextHiddenPresetsJson !== undefined || nextPresetOverridesJson !== undefined || nextStoreClosingTime !== undefined || nextStoreClosed !== undefined || shouldCloseCycle) {
         const restPayload = {
           pureVeg: billingConfig.pureVeg,
+          dietaryMode: billingConfig.dietaryMode,
           nonVegDishCount,
           menuShowPhotos: billingConfig.menuShowPhotos,
-          menuTheme: billingConfig.menuTheme
+          menuTheme: billingConfig.menuTheme,
+          customThemes: billingConfig.customThemes,
+          hiddenPresets: billingConfig.hiddenPresets,
+          presetOverrides: billingConfig.presetOverrides,
+          storeClosingTime: billingConfig.storeClosingTime,
+          storeClosed: billingConfig.storeClosed,
+          businessCycleStartedAt: billingConfig.businessCycleStartedAt
         };
         req.io.of('/admin').emit('settings:restaurantUpdated', restPayload);
         req.io.of('/waiter').emit('settings:restaurantUpdated', restPayload);
@@ -201,8 +313,15 @@ const updateSettings = (req, res) => {
         charges: billingConfig.charges,
         gstin: billingConfig.gstin,
         pureVeg: billingConfig.pureVeg,
+        dietaryMode: billingConfig.dietaryMode,
         menuShowPhotos: billingConfig.menuShowPhotos,
         menuTheme: billingConfig.menuTheme,
+        customThemes: billingConfig.customThemes,
+        hiddenPresets: billingConfig.hiddenPresets,
+        presetOverrides: billingConfig.presetOverrides,
+        storeClosingTime: billingConfig.storeClosingTime,
+        storeClosed: billingConfig.storeClosed,
+        businessCycleStartedAt: billingConfig.businessCycleStartedAt,
         platformCommissions: billingConfig.platformCommissions,
         nonVegDishCount,
         features: billingConfig.features,
@@ -381,10 +500,106 @@ const submitReceiptFeedback = (req, res) => {
   }
 };
 
+/**
+ * Reset store operational data cleanly:
+ * - clearMenu: clears all menu items, sizes/add-ons, and categories
+ * - clearHistoryAndBilling / startNewSession: clears all orders, KOTs, billing history,
+ *   cancellations, feedback, reports, cash shifts, and frees/unmerges all tables back to #1
+ */
+const resetStoreData = (req, res) => {
+  const body = req.body || {};
+  const clearMenu = Boolean(body.clearMenu);
+  const clearHistory = Boolean(body.clearHistoryAndBilling || body.startNewSession);
+
+  if (!clearMenu && !clearHistory) {
+    return res.status(400).json({
+      success: false,
+      message: 'Select at least one reset option (Clear Whole Menu or Start New Session).'
+    });
+  }
+
+  try {
+    const summary = {
+      clearedMenu: clearMenu,
+      clearedHistoryAndBilling: clearHistory,
+      deletedOrders: 0,
+      deletedMenuItems: 0,
+      hiddenMenuItems: 0
+    };
+
+    db.transaction(() => {
+      if (clearHistory) {
+        summary.deletedOrders = db.prepare('SELECT COUNT(*) as c FROM orders').get()?.c || 0;
+        db.prepare('DELETE FROM kot_items').run();
+        db.prepare('DELETE FROM kot').run();
+        db.prepare('DELETE FROM order_item_cancellations').run();
+        db.prepare('DELETE FROM order_items').run();
+        db.prepare('DELETE FROM receipt_feedback').run();
+        db.prepare('DELETE FROM customer_reports').run();
+        db.prepare('DELETE FROM orders').run();
+        db.prepare('DELETE FROM cash_payouts').run();
+        db.prepare('DELETE FROM cash_shifts').run();
+        db.prepare('UPDATE tables SET status = ?, is_occupied = 0, merged_with_id = NULL, group_id = NULL').run('free');
+        db.prepare('DELETE FROM table_groups').run();
+        db.prepare(`
+          DELETE FROM sqlite_sequence
+          WHERE name IN ('orders', 'order_items', 'kot', 'kot_items', 'order_item_cancellations', 'cash_shifts', 'cash_payouts', 'customer_reports', 'receipt_feedback', 'table_groups')
+        `).run();
+      }
+
+      if (clearMenu) {
+        db.prepare('DELETE FROM menu_item_variants').run();
+        const delInfo = db.prepare('DELETE FROM menu_items WHERE id NOT IN (SELECT DISTINCT menu_item_id FROM order_items)').run();
+        summary.deletedMenuItems = delInfo.changes || 0;
+        const hideInfo = db.prepare("UPDATE menu_items SET is_hidden = 1, is_available = 0, updated_at = datetime('now')").run();
+        summary.hiddenMenuItems = hideInfo.changes || 0;
+        db.prepare('DELETE FROM categories').run();
+
+        const remainingMenu = db.prepare('SELECT COUNT(*) as c FROM menu_items').get()?.c || 0;
+        if (remainingMenu === 0) {
+          db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('menu_items', 'menu_item_variants', 'categories')").run();
+        } else {
+          db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('menu_item_variants', 'categories')").run();
+        }
+      }
+    })();
+
+    const costStatus = getCostPriceStatus(db);
+    if (req.io) {
+      if (clearMenu) {
+        req.io.of('/customer').emit('menu:updated', { reset: true });
+        req.io.of('/admin').emit('menu:updated', { reset: true });
+      }
+      if (clearHistory) {
+        req.io.of('/admin').emit('table:statusChanged', { reset: true });
+        req.io.of('/waiter').emit('table:statusChanged', { reset: true });
+        req.io.of('/customer').emit('table:orderUpdated', { reset: true });
+        req.io.of('/kitchen').emit('kot:new', { reset: true });
+        req.io.of('/admin').emit('order:billed', { reset: true });
+      }
+      req.io.of('/admin').emit('menu:costStatusUpdated', costStatus);
+    }
+
+    res.json({
+      success: true,
+      data: summary,
+      costPriceStatus: costStatus,
+      message: clearMenu && clearHistory
+        ? 'Fresh start complete: Whole menu, orders, KOT history, billing, and shifts cleared.'
+        : clearMenu
+          ? 'Whole menu and categories cleared.'
+          : 'New session started: Orders, KOT history, billing history, and shifts cleared.'
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || 'Failed to reset store data.' });
+  }
+};
+
 module.exports = {
   getSettings,
   getPublicBillingConfig,
   updateSettings,
+  resetStoreData,
   getPublicReceipt,
   submitReceiptFeedback
 };

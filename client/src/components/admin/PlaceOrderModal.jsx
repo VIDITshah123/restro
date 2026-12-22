@@ -108,7 +108,7 @@ const triggerThermalKotPrint = ({ orderNumber, kotNumber, tableNumber, items, or
   printWindow.document.close();
 };
 
-const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'takeaway', preselectedTableId = null }) => {
+const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 'dine_in', preselectedTableId = null }) => {
   const [orderType, setOrderType] = useState(defaultOrderType === 'platform' ? 'takeaway' : defaultOrderType); // 'dine_in' | 'takeaway' | 'delivery'
   const [tables, setTables] = useState([]);
   const [selectedTableId, setSelectedTableId] = useState('');
@@ -710,15 +710,24 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                     const displayPrice = getDisplayBasePrice(item, activePricingPlatform);
                     const storePrice = getDisplayBasePrice(item, null);
                     const platformDiffers = activePricingPlatform && displayPrice !== storePrice;
+                    const cartEntriesForItem = cartList.filter(e => e.item?.id === item.id);
+                    const totalInCartQty = cartEntriesForItem.reduce((sum, e) => sum + (e.quantity || 0), 0);
                     return (
                       <div
                         key={item.id}
                         onClick={() => openCustomizer(item)}
-                        className="p-3 rounded-xl border border-white/10 hover:border-amber-500/35 bg-[#141414] transition-all flex flex-col justify-between gap-2.5 cursor-pointer"
+                        className={`p-3 rounded-xl border transition-all flex flex-col justify-between gap-2.5 cursor-pointer relative ${
+                          totalInCartQty > 0
+                            ? 'border-amber-500/70 bg-amber-500/[0.08] shadow-[0_0_20px_rgba(245,158,11,0.12)]'
+                            : 'border-white/10 hover:border-amber-500/35 bg-[#141414]'
+                        }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
+                              {totalInCartQty > 0 && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)] shrink-0" title={`${totalInCartQty} in order`} />
+                              )}
                               {!pureVeg && (
                                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.is_veg ? 'bg-green-500' : 'bg-red-500'}`} />
                               )}
@@ -728,6 +737,11 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                               <span className="text-xs text-amber-400 font-mono font-black">
                                 {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
                               </span>
+                              {totalInCartQty > 0 && (
+                                <div className="text-[10px] font-black text-rose-300 bg-rose-500/20 border border-rose-500/35 px-1.5 py-0.5 rounded-full mt-0.5 inline-block">
+                                  {totalInCartQty} added
+                                </div>
+                              )}
                               {platformDiffers && (
                                 <div className="text-[10px] text-gray-500 line-through font-mono">Store ₹{storePrice}</div>
                               )}
@@ -735,6 +749,27 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                           </div>
                           {item.description && (
                             <p className="text-[11px] text-gray-500 line-clamp-1 mt-0.5">{item.description}</p>
+                          )}
+                          {cartEntriesForItem.length > 0 && (
+                            <div className="mt-1.5 space-y-1 bg-black/40 border border-amber-500/20 rounded-lg px-2 py-1.5">
+                              {cartEntriesForItem.map((ce) => {
+                                const variantBits = [
+                                  ce.selectedSize?.name,
+                                  ce.prepChoice && ce.prepChoice !== 'Regular' ? ce.prepChoice : null,
+                                  ...(ce.selectedAddons || []).map(a => a.name),
+                                  ce.notes ? ce.notes : null
+                                ].filter(Boolean);
+                                return (
+                                  <div key={ce.key} className="text-[10px] text-amber-200 flex items-center justify-between gap-2">
+                                    <span className="truncate">
+                                      <strong className="text-rose-300 font-mono">{ce.quantity}×</strong>{' '}
+                                      {variantBits.length > 0 ? variantBits.join(' · ') : 'Regular'}
+                                    </span>
+                                    <span className="font-mono font-bold text-amber-400 shrink-0">₹{ce.price * ce.quantity}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           )}
                           {hasVariants && (
                             <div className="flex gap-1 mt-1.5 flex-wrap">
@@ -775,9 +810,13 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                           <button
                             type="button"
                             onClick={() => handleQuickAdd(item)}
-                            className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 rounded-lg text-[11px] font-black uppercase tracking-wider transition-colors flex items-center gap-1 cursor-pointer shrink-0"
+                            className={`px-2.5 py-1.5 border rounded-lg text-[11px] font-black uppercase tracking-wider transition-colors flex items-center gap-1 cursor-pointer shrink-0 ${
+                              totalInCartQty > 0
+                                ? 'bg-amber-500 text-black border-amber-400 hover:bg-amber-400'
+                                : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border-amber-500/30'
+                            }`}
                           >
-                            <Plus size={12} /> {sizes.length > 0 ? 'Size' : 'Add'}
+                            <Plus size={12} /> {sizes.length > 0 ? (totalInCartQty > 0 ? `Size (${totalInCartQty})` : 'Size') : (totalInCartQty > 0 ? `Add (${totalInCartQty})` : 'Add')}
                           </button>
                         </div>
                       </div>
@@ -918,82 +957,69 @@ const PlaceOrderModal = ({ isOpen, onClose, onOrderPlaced, defaultOrderType = 't
                         </div>
                       )}
 
-                      {/* Online Platform Toggle (Only shown when enabled & not preselected from table) */}
-                      {onlineDeliveryEnabled && (
-                      <div className="bg-[#141414] border border-white/5 rounded-2xl p-3.5 space-y-3">
+                      {/* Online Platform Details (ONLY shown when Swiggy / Zomato channel is active) */}
+                      {onlineDeliveryEnabled && isOnline && (
+                      <div className="bg-[#141414] border border-blue-500/25 rounded-2xl p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <Globe size={16} className={isOnline ? 'text-blue-400' : 'text-gray-500'} />
-                            <span className="text-xs font-bold text-gray-200">
-                              Online Platform Order?
+                            <Globe size={15} className="text-blue-400" />
+                            <span className="text-xs font-bold text-blue-200 uppercase tracking-wider">
+                              Delivery App Platform &amp; Commission
                             </span>
                           </div>
-                          <label className="relative inline-flex items-center cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={isOnline}
-                              onChange={e => setIsOnline(e.target.checked)}
-                              className="sr-only peer"
-                            />
-                            <div className="w-9 h-5 bg-white/10 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
-                          </label>
                         </div>
 
-                        {isOnline && (
-                          <div className="pt-2 border-t border-white/5 space-y-2.5">
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {ONLINE_PLATFORMS.map(p => (
-                                <button
-                                  key={p}
-                                  type="button"
-                                  onClick={() => setPlatformPreset(p)}
-                                  className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                                    platformPreset === p
-                                      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold'
-                                      : 'bg-white/5 text-gray-400 hover:text-white'
-                                  }`}
-                                >
-                                  {p}
-                                </button>
-                              ))}
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {ONLINE_PLATFORMS.map(p => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => setPlatformPreset(p)}
+                              className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                                platformPreset === p
+                                  ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold'
+                                  : 'bg-white/5 text-gray-400 hover:text-white'
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Order ID (e.g. #SWG-9214)"
+                            value={customPlatformNote}
+                            onChange={e => setCustomPlatformNote(e.target.value)}
+                            className="bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500/50"
+                          />
+                          <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
+                            <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Comm %</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              value={commissionRate}
+                              onChange={e => setCommissionRate(e.target.value)}
+                              className="w-full bg-transparent text-xs font-bold text-blue-300 outline-none text-right"
+                            />
+                          </div>
+                        </div>
+                        {cartTotal > 0 && (
+                          <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-2.5 text-[11px] space-y-1">
+                            <div className="flex justify-between text-gray-300">
+                              <span>{platformPreset} Customer Bill</span>
+                              <span className="font-mono font-bold">₹{cartTotal.toFixed(2)}</span>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <input
-                                type="text"
-                                placeholder="Order ID (e.g. #SWG-9214)"
-                                value={customPlatformNote}
-                                onChange={e => setCustomPlatformNote(e.target.value)}
-                                className="bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500/50"
-                              />
-                              <div className="flex items-center bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 gap-1.5">
-                                <span className="text-[10px] font-bold text-gray-400 uppercase shrink-0">Comm %</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="100"
-                                  step="0.5"
-                                  value={commissionRate}
-                                  onChange={e => setCommissionRate(e.target.value)}
-                                  className="w-full bg-transparent text-xs font-bold text-blue-300 outline-none text-right"
-                                />
-                              </div>
+                            <div className="flex justify-between text-rose-300">
+                              <span>Platform Commission ({effectiveCommissionRate}%)</span>
+                              <span className="font-mono font-bold">-₹{estimatedCommissionAmt.toFixed(2)}</span>
                             </div>
-                            {cartTotal > 0 && (
-                              <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-2.5 text-[11px] space-y-1">
-                                <div className="flex justify-between text-gray-300">
-                                  <span>{platformPreset} Customer Bill</span>
-                                  <span className="font-mono font-bold">₹{cartTotal.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between text-rose-300">
-                                  <span>Platform Commission ({effectiveCommissionRate}%)</span>
-                                  <span className="font-mono font-bold">-₹{estimatedCommissionAmt.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between text-emerald-300 font-black pt-1 border-t border-blue-500/20">
-                                  <span>Net Store Payout</span>
-                                  <span className="font-mono">₹{estimatedNetPayout.toFixed(2)}</span>
-                                </div>
-                              </div>
-                            )}
+                            <div className="flex justify-between text-emerald-300 font-black pt-1 border-t border-blue-500/20">
+                              <span>Net Store Payout</span>
+                              <span className="font-mono">₹{estimatedNetPayout.toFixed(2)}</span>
+                            </div>
                           </div>
                         )}
                       </div>

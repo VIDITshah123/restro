@@ -15,6 +15,49 @@ const DEFAULT_PLATFORM_COMMISSIONS = {
 };
 
 const VALID_MENU_THEMES = new Set(['midnight_gold', 'ivory_bistro', 'botanical_fresh']);
+const EDITABLE_PRESET_THEMES = new Set(['ivory_bistro', 'botanical_fresh']);
+const VALID_DIETARY_MODES = new Set(['pure_veg', 'veg_jain', 'all']);
+
+const normalizeTimeHHMM = (raw, fallback = '04:00') => {
+  const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const h = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+  const min = Math.min(59, Math.max(0, parseInt(m[2], 10)));
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+};
+
+const normalizeHexColor = (val, fallback = '#0d0d0d') => {
+  const s = String(val || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+  }
+  return fallback;
+};
+
+const validateAndNormalizeCustomThemes = (rawList) => {
+  if (!Array.isArray(rawList)) {
+    throw new Error('Custom themes must be a list.');
+  }
+  if (rawList.length > 2) {
+    throw new Error('You can save up to 2 custom 3-color themes.');
+  }
+  return rawList.map((t, idx) => {
+    const rawName = String(t?.name || `Custom Theme ${idx + 1}`).trim();
+    const cleanIdRaw = String(t?.id || `custom_${idx + 1}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_');
+    const id = cleanIdRaw.startsWith('custom_') ? cleanIdRaw : `custom_${cleanIdRaw || (idx + 1)}`;
+    return {
+      id,
+      name: rawName || `Custom Theme ${idx + 1}`,
+      bgColor: normalizeHexColor(t?.bgColor, '#0d0d0d'),
+      cardColor: normalizeHexColor(t?.cardColor, '#181818'),
+      accentColor: normalizeHexColor(t?.accentColor, '#f59e0b')
+    };
+  });
+};
 
 const VALID_SCOPES = new Set(['all', 'dine_in', 'takeaway', 'delivery']);
 const VALID_TYPES = new Set(['percent', 'fixed']);
@@ -54,9 +97,29 @@ const validateAndNormalizeCharges = (rawList) => {
   });
 };
 
+const validateAndNormalizeHiddenPresets = (rawList) => {
+  if (!Array.isArray(rawList)) return [];
+  return [...new Set(rawList.map(x => String(x || '').trim()).filter(id => EDITABLE_PRESET_THEMES.has(id)))];
+};
+
+const validateAndNormalizePresetOverrides = (rawObj) => {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return {};
+  const result = {};
+  for (const [id, entry] of Object.entries(rawObj)) {
+    if (!EDITABLE_PRESET_THEMES.has(id) || !entry || typeof entry !== 'object') continue;
+    result[id] = {
+      name: String(entry.name || '').trim() || undefined,
+      bgColor: normalizeHexColor(entry.bgColor, '#ffffff'),
+      cardColor: normalizeHexColor(entry.cardColor, '#ffffff'),
+      accentColor: normalizeHexColor(entry.accentColor, '#c2410c')
+    };
+  }
+  return result;
+};
+
 const getBillingConfig = (db) => {
   const rows = db.prepare(
-    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg', 'menu_show_photos', 'menu_theme', 'platform_commissions')"
+    "SELECT key, value FROM restaurant_settings WHERE key IN ('billing_taxes_enabled', 'billing_charges_config', 'restaurant_name', 'gstin', 'pure_veg', 'dietary_mode', 'menu_show_photos', 'menu_theme', 'menu_custom_themes', 'menu_hidden_presets', 'menu_preset_overrides', 'platform_commissions', 'store_closing_time', 'store_is_closed', 'business_cycle_started_at')"
   ).all();
   const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
 
@@ -64,11 +127,55 @@ const getBillingConfig = (db) => {
     ? true
     : String(map.billing_taxes_enabled).toLowerCase() !== 'false';
 
-  const pureVeg = String(map.pure_veg || 'false').toLowerCase() === 'true';
+  const rawMode = String(map.dietary_mode || '').trim().toLowerCase();
+  const legacyPureVeg = String(map.pure_veg || 'false').toLowerCase() === 'true';
+  const dietaryMode = VALID_DIETARY_MODES.has(rawMode)
+    ? rawMode
+    : (legacyPureVeg ? 'pure_veg' : 'all');
+  const pureVeg = dietaryMode === 'pure_veg' || dietaryMode === 'veg_jain';
+
   const menuShowPhotos = map.menu_show_photos === undefined
     ? true
     : String(map.menu_show_photos).toLowerCase() !== 'false';
-  const menuTheme = VALID_MENU_THEMES.has(map.menu_theme) ? map.menu_theme : 'midnight_gold';
+
+  let customThemes = [];
+  if (map.menu_custom_themes) {
+    try {
+      const parsedThemes = JSON.parse(map.menu_custom_themes);
+      if (Array.isArray(parsedThemes)) {
+        customThemes = validateAndNormalizeCustomThemes(parsedThemes.slice(0, 2));
+      }
+    } catch {
+      customThemes = [];
+    }
+  }
+
+  const customIds = new Set(customThemes.map(t => t.id));
+  let hiddenPresets = [];
+  if (map.menu_hidden_presets) {
+    try {
+      hiddenPresets = validateAndNormalizeHiddenPresets(JSON.parse(map.menu_hidden_presets));
+    } catch {
+      hiddenPresets = [];
+    }
+  }
+  let presetOverrides = {};
+  if (map.menu_preset_overrides) {
+    try {
+      presetOverrides = validateAndNormalizePresetOverrides(JSON.parse(map.menu_preset_overrides));
+    } catch {
+      presetOverrides = {};
+    }
+  }
+
+  const hiddenSet = new Set(hiddenPresets);
+  const menuTheme = ((VALID_MENU_THEMES.has(map.menu_theme) && !hiddenSet.has(map.menu_theme)) || customIds.has(map.menu_theme))
+    ? map.menu_theme
+    : 'midnight_gold';
+
+  const storeClosingTime = normalizeTimeHHMM(map.store_closing_time, '04:00');
+  const storeClosed = String(map.store_is_closed || 'false').toLowerCase() === 'true';
+  const businessCycleStartedAt = map.business_cycle_started_at || null;
 
   let platformCommissions = { ...DEFAULT_PLATFORM_COMMISSIONS };
   if (map.platform_commissions) {
@@ -107,8 +214,15 @@ const getBillingConfig = (db) => {
     restaurantName: map.restaurant_name || 'Yummy Bites',
     gstin: map.gstin !== undefined ? map.gstin : '27AAAAA1111A1Z1',
     pureVeg,
+    dietaryMode,
     menuShowPhotos,
     menuTheme,
+    customThemes,
+    hiddenPresets,
+    presetOverrides,
+    storeClosingTime,
+    storeClosed,
+    businessCycleStartedAt,
     platformCommissions,
     features: license.features,
     limits: license.limits
@@ -155,7 +269,14 @@ const computeTaxesAndCharges = (netSubtotal, orderType = 'dine_in', config = nul
 
 module.exports = {
   DEFAULT_CHARGES,
+  VALID_MENU_THEMES,
+  EDITABLE_PRESET_THEMES,
+  VALID_DIETARY_MODES,
   validateAndNormalizeCharges,
+  validateAndNormalizeCustomThemes,
+  validateAndNormalizeHiddenPresets,
+  validateAndNormalizePresetOverrides,
+  normalizeTimeHHMM,
   getBillingConfig,
   computeTaxesAndCharges
 };

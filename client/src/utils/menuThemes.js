@@ -119,4 +119,143 @@ export const MENU_THEMES = {
 
 export const MENU_THEME_LIST = Object.values(MENU_THEMES);
 
-export const getMenuTheme = (themeKey) => MENU_THEMES[themeKey] || MENU_THEMES.midnight_gold;
+export const normalizeHex = (val, fallback = '#0d0d0d') => {
+  const s = String(val || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+  }
+  return fallback;
+};
+
+const hexToRgb = (hex) => {
+  const h = normalizeHex(hex).slice(1);
+  return {
+    r: parseInt(h.slice(0, 2), 16),
+    g: parseInt(h.slice(2, 4), 16),
+    b: parseInt(h.slice(4, 6), 16)
+  };
+};
+
+export const isLightColor = (hex) => {
+  const { r, g, b } = hexToRgb(hex);
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return luminance > 0.54;
+};
+
+export const hexToRgba = (hex, alpha = 1) => {
+  const { r, g, b } = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
+export const buildCustomThemeObject = (customTheme) => {
+  const bg = normalizeHex(customTheme?.bgColor, '#0d0d0d');
+  const card = normalizeHex(customTheme?.cardColor, '#181818');
+  const accent = normalizeHex(customTheme?.accentColor, '#f59e0b');
+
+  const bgLight = isLightColor(bg);
+  const cardLight = isLightColor(card);
+  const accentLight = isLightColor(accent);
+
+  const pageText = bgLight ? '#18181b' : '#f4f4f5';
+  const pageMuted = bgLight ? '#52525b' : '#a1a1aa';
+  const pageBorder = bgLight ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.12)';
+  const cardText = cardLight ? '#18181b' : '#f4f4f5';
+  const cardMuted = cardLight ? '#52525b' : '#a1a1aa';
+  const cardBorder = cardLight ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0.10)';
+  const accentContrast = accentLight ? '#111827' : '#ffffff';
+
+  return {
+    id: customTheme.id,
+    name: customTheme.name || 'Custom Theme',
+    tagline: 'Custom 3-color store theme',
+    isCustom: true,
+    isDark: !bgLight,
+    swatches: [bg, card, accent],
+    bgColor: bg,
+    cardColor: card,
+    accentColor: accent,
+    pageBg: bgLight ? 'bg-white text-zinc-900' : 'bg-zinc-950 text-zinc-100',
+    headerBg: 'backdrop-blur-xl',
+    brandTitle: '',
+    subAccentText: '',
+    dotAccent: '',
+    inputBg: 'shadow-xs',
+    pillActive: 'shadow-sm',
+    pillIdle: '',
+    toggleWrap: '',
+    sectionTitle: '',
+    sectionLine: bgLight ? 'from-black/15' : 'from-white/20',
+    cardBg: 'shadow-sm hover:shadow-md',
+    cardText: '',
+    cardMuted: '',
+    priceText: '',
+    tagPill: '',
+    addBtn: 'hover:opacity-90',
+    soldOutBtn: cardLight ? 'bg-stone-100 text-stone-400 border-stone-200' : 'bg-zinc-900 text-zinc-500 border-zinc-800',
+    recCardBg: 'shadow-sm',
+    recTitle: '',
+    recPrice: '',
+    recBtn: 'hover:opacity-90',
+    modalBg: '',
+    modalSurface: '',
+    modalSelected: '',
+    primaryCta: 'hover:opacity-95 shadow-md',
+    secondaryCta: '',
+    cartBarBg: 'shadow-2xl',
+    cartBadge: '',
+    billBtnActive: '',
+    billBtnIdle: '',
+    styles: {
+      pageStyle: { backgroundColor: bg, color: pageText },
+      headerStyle: { backgroundColor: hexToRgba(bg, 0.9), borderColor: pageBorder, color: pageText },
+      brandStyle: { color: accent },
+      subAccentStyle: { color: pageMuted },
+      dotStyle: { backgroundColor: accent },
+      inputStyle: { backgroundColor: card, borderColor: pageBorder, color: cardText },
+      pillActiveStyle: { backgroundColor: accent, color: accentContrast, borderColor: accent },
+      pillIdleStyle: { backgroundColor: card, color: cardMuted, borderColor: cardBorder },
+      toggleStyle: { backgroundColor: card, borderColor: cardBorder, color: cardText },
+      sectionTitleStyle: { color: pageText },
+      cardStyle: { backgroundColor: card, borderColor: hexToRgba(accent, 0.22), color: cardText },
+      cardTextStyle: { color: cardText },
+      cardMutedStyle: { color: cardMuted },
+      priceStyle: { color: accent },
+      tagPillStyle: { backgroundColor: hexToRgba(accent, 0.12), borderColor: hexToRgba(accent, 0.35), color: accent },
+      addBtnStyle: { backgroundColor: hexToRgba(accent, 0.14), borderColor: hexToRgba(accent, 0.45), color: accent },
+      recCardStyle: { backgroundColor: card, borderColor: hexToRgba(accent, 0.3), color: cardText },
+      recBtnStyle: { backgroundColor: accent, color: accentContrast },
+      modalStyle: { backgroundColor: card, borderColor: cardBorder, color: cardText },
+      modalSurfaceStyle: { backgroundColor: bg, borderColor: pageBorder, color: pageText },
+      modalSelectedStyle: { backgroundColor: hexToRgba(accent, 0.14), borderColor: accent, color: cardText },
+      primaryCtaStyle: { backgroundColor: accent, color: accentContrast },
+      secondaryCtaStyle: { backgroundColor: hexToRgba(cardText, 0.08), borderColor: cardBorder, color: cardText },
+      cartBarStyle: { backgroundColor: card, borderColor: hexToRgba(accent, 0.45), color: cardText },
+      cartBadgeStyle: { backgroundColor: hexToRgba(accent, 0.18), color: accent },
+      billBtnActiveStyle: { backgroundColor: hexToRgba(accent, 0.16), borderColor: hexToRgba(accent, 0.5), color: accent },
+      billBtnIdleStyle: { backgroundColor: card, borderColor: cardBorder, color: cardText }
+    }
+  };
+};
+
+export const getMenuTheme = (themeKey, customThemes = [], presetOverrides = {}) => {
+  if (presetOverrides && presetOverrides[themeKey] && MENU_THEMES[themeKey] && themeKey !== 'midnight_gold') {
+    const basePreset = MENU_THEMES[themeKey];
+    const ov = presetOverrides[themeKey];
+    return buildCustomThemeObject({
+      id: themeKey,
+      name: ov.name || basePreset.name,
+      bgColor: ov.bgColor || basePreset.swatches[0],
+      cardColor: ov.cardColor || basePreset.swatches[1],
+      accentColor: ov.accentColor || basePreset.swatches[2]
+    });
+  }
+  if (MENU_THEMES[themeKey]) {
+    return { ...MENU_THEMES[themeKey], isCustom: false, styles: {} };
+  }
+  const foundCustom = (customThemes || []).find((t) => t.id === themeKey);
+  if (foundCustom) {
+    return buildCustomThemeObject(foundCustom);
+  }
+  return { ...MENU_THEMES.midnight_gold, isCustom: false, styles: {} };
+};

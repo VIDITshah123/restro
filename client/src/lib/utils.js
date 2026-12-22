@@ -25,6 +25,17 @@ export function toIST(dateString) {
   });
 }
 
+export function getISTHour(dateString) {
+  const d = parseUtcDate(dateString);
+  if (!d || Number.isNaN(d.getTime())) return 0;
+  const istStr = d.toLocaleString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hour12: false
+  });
+  return (parseInt(istStr, 10) || 0) % 24;
+}
+
 export function toISTFull(dateString) {
   const d = parseUtcDate(dateString);
   if (!d || Number.isNaN(d.getTime())) return '—';

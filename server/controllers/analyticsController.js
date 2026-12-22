@@ -7,11 +7,11 @@ const buildLocalDateFilter = (start, end, alias = '') => {
   const params = [];
 
   if (start) {
-    clauses.push(`date(${col}, 'localtime') >= ?`);
+    clauses.push(`date(${col}, '+5 hours', '+30 minutes') >= ?`);
     params.push(start);
   }
   if (end) {
-    clauses.push(`date(${col}, 'localtime') <= ?`);
+    clauses.push(`date(${col}, '+5 hours', '+30 minutes') <= ?`);
     params.push(end);
   }
 
@@ -28,8 +28,8 @@ const getComprehensiveAnalytics = (req, res) => {
   const { sql: timeFilter, params } = buildLocalDateFilter(start, end);
   const { sql: oTimeFilter, params: oParams } = buildLocalDateFilter(start, end, 'o');
 
-  const todayRow = db.prepare("SELECT date('now', 'localtime') as d").get();
-  const todayLocal = todayRow?.d || new Date().toISOString().split('T')[0];
+  const todayRow = db.prepare("SELECT date('now', '+5 hours', '+30 minutes') as d").get();
+  const todayLocal = todayRow?.d || new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
   const { sql: todayFilter, params: todayParams } = buildLocalDateFilter(
     start || todayLocal,
     end || (start ? '' : todayLocal)
@@ -140,13 +140,13 @@ const getComprehensiveAnalytics = (req, res) => {
     // 6. Daily Revenue & Order Trend (Filtered Range or Last 30 Days)
     const dailyTrend = db.prepare(`
       SELECT
-        date(placed_at, 'localtime') as date,
+        date(placed_at, '+5 hours', '+30 minutes') as date,
         COUNT(*) as orders,
         ROUND(COALESCE(SUM(total_amount), 0), 2) as revenue
       FROM orders
       WHERE is_hidden = 0 AND COALESCE(status, '') != 'cancelled'
         ${timeFilter || "AND placed_at >= datetime('now', '-30 days')"}
-      GROUP BY date(placed_at, 'localtime')
+      GROUP BY date(placed_at, '+5 hours', '+30 minutes')
       ORDER BY date ASC
     `).all(...params);
 

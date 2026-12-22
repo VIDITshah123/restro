@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Wallet, PlusCircle, MinusCircle, Lock, Printer, MessageCircle, Mail,
   CheckCircle2, AlertTriangle, Settings, KeyRound, History, RotateCcw,
-  Trash2, Edit2, Calculator, Receipt, Eye, XCircle, RefreshCw
+  Trash2, Edit2, Calculator, Receipt, Eye, XCircle, RefreshCw, Clock, Power
 } from 'lucide-react';
 import { toISTFull } from '../../lib/utils';
 import AppDialog, { useDialog } from '../../components/AppDialog';
@@ -54,6 +54,9 @@ const ShiftClosingPage = () => {
   });
   const [adminPin, setAdminPin] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [storeClosingTime, setStoreClosingTime] = useState('04:00');
+  const [storeClosed, setStoreClosed] = useState(false);
+  const [savingTiming, setSavingTiming] = useState(false);
 
   const { showAlert, showConfirm, dialogState, closeDialog } = useDialog();
 
@@ -72,7 +75,12 @@ const ShiftClosingPage = () => {
       if (!cur && hist.length > 0 && hist[0].actual_counted_cash >= 0) {
         setOpeningFloat(String(hist[0].actual_counted_cash));
       }
-      if (setRes.data?.data) setSettings(prev => ({ ...prev, ...setRes.data.data }));
+      if (setRes.data?.data) {
+        const sData = setRes.data.data;
+        setSettings(prev => ({ ...prev, ...sData }));
+        if (sData.storeClosingTime) setStoreClosingTime(sData.storeClosingTime);
+        if (sData.storeClosed !== undefined) setStoreClosed(Boolean(sData.storeClosed));
+      }
     } catch (err) {
       console.error('Error loading shift data:', err);
     } finally {
@@ -218,6 +226,67 @@ const ShiftClosingPage = () => {
       fetchShiftData();
     } catch (err) {
       await showAlert(err.response?.data?.message || 'Failed to delete Z-Report.', { title: 'Error', danger: true });
+    }
+  };
+
+  const handleSaveStoreTiming = async (overrideTime = storeClosingTime) => {
+    setSavingTiming(true);
+    try {
+      const res = await api.put('/settings', { storeClosingTime: overrideTime });
+      if (res.data?.data?.storeClosingTime) setStoreClosingTime(res.data.data.storeClosingTime);
+      await showAlert(`Daily closing & KOT reset time updated to ${overrideTime}.`, { title: 'Closing Time Saved' });
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to update closing time.', { title: 'Error', danger: true });
+    } finally {
+      setSavingTiming(false);
+    }
+  };
+
+  const handleCloseBusinessCycle = async () => {
+    const ok = await showConfirm(
+      'Close the active daily cycle now? Next incoming kitchen ticket will start fresh from KOT-001.',
+      { title: 'Close Daily Cycle Now?', confirmLabel: 'Reset KOT Cycle', cancelLabel: 'Cancel' }
+    );
+    if (!ok) return;
+    setSavingTiming(true);
+    try {
+      await api.put('/settings', { closeBusinessCycle: true });
+      await showAlert('Business cycle closed. New orders will begin cleanly from KOT-001.', { title: 'Cycle Closed' });
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to close business cycle.', { title: 'Error', danger: true });
+    } finally {
+      setSavingTiming(false);
+    }
+  };
+
+  const handleToggleStoreClosed = async () => {
+    const nextClosed = !storeClosed;
+    const ok = await showConfirm(
+      nextClosed
+        ? 'Closing the store manually pauses customer QR self-ordering and starts a fresh KOT-001 cycle when reopened. Continue?'
+        : 'Reopen the store for customer QR ordering and live service?',
+      {
+        title: nextClosed ? 'Close Store Manually?' : 'Reopen Store Now?',
+        confirmLabel: nextClosed ? 'Close Store' : 'Reopen Store',
+        danger: nextClosed
+      }
+    );
+    if (!ok) return;
+    setSavingTiming(true);
+    try {
+      const res = await api.put('/settings', {
+        storeClosed: nextClosed,
+        ...(nextClosed ? { closeBusinessCycle: true } : {})
+      });
+      setStoreClosed(Boolean(res.data?.data?.storeClosed));
+      await showAlert(
+        nextClosed ? 'Store marked as CLOSED. Customers see the Store Closed notice.' : 'Store is now OPEN for service!',
+        { title: nextClosed ? 'Store Closed' : 'Store Reopened' }
+      );
+    } catch (err) {
+      await showAlert(err.response?.data?.message || 'Failed to toggle store status.', { title: 'Error', danger: true });
+    } finally {
+      setSavingTiming(false);
     }
   };
 
@@ -1016,6 +1085,102 @@ const ShiftClosingPage = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Store Closing Time, Business Cycle & Manual Open/Close Card */}
+      {isAdmin && (
+        <div className="bg-[#0f0f0f] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className={`p-2 rounded-xl border ${storeClosed ? 'bg-rose-500/15 border-rose-500/30 text-rose-400' : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'}`}>
+                <Clock size={18} />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-serif font-black text-white">Store Closing Time &amp; Daily KOT Cycle</h2>
+                <p className="text-xs text-gray-500">
+                  KOT counter resets automatically every day at your closing time (default 04:00 AM), or whenever you close the store/cycle manually.
+                </p>
+              </div>
+            </div>
+            <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border ${
+              storeClosed ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+            }`}>
+              {storeClosed ? 'Store Closed' : 'Store Open'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-end">
+            <div className="space-y-2.5">
+              <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">
+                Daily Closing / KOT Reset Time (IST)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="time"
+                  value={storeClosingTime}
+                  onChange={e => setStoreClosingTime(e.target.value)}
+                  className="bg-[#181818] border border-white/10 rounded-xl px-3.5 py-2 text-sm font-mono font-bold text-amber-400 outline-none focus:border-amber-500"
+                />
+                <button
+                  type="button"
+                  disabled={savingTiming}
+                  onClick={() => handleSaveStoreTiming(storeClosingTime)}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  Save Time
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[
+                  { label: '11:30 PM', val: '23:30' },
+                  { label: '12:00 AM', val: '00:00' },
+                  { label: '1:00 AM', val: '01:00' },
+                  { label: '2:00 AM', val: '02:00' },
+                  { label: '4:00 AM (Default)', val: '04:00' }
+                ].map(p => (
+                  <button
+                    key={p.val}
+                    type="button"
+                    disabled={savingTiming}
+                    onClick={() => { setStoreClosingTime(p.val); handleSaveStoreTiming(p.val); }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${
+                      storeClosingTime === p.val
+                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                        : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5 lg:justify-end">
+              <button
+                type="button"
+                disabled={savingTiming}
+                onClick={handleCloseBusinessCycle}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-200 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw size={14} className="text-amber-400" />
+                End Today&apos;s Cycle (Reset KOT #001)
+              </button>
+              <button
+                type="button"
+                disabled={savingTiming}
+                onClick={handleToggleStoreClosed}
+                className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider border cursor-pointer disabled:opacity-50 ${
+                  storeClosed
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-black border-emerald-400'
+                    : 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/35'
+                }`}
+              >
+                <Power size={14} />
+                {storeClosed ? 'Reopen Store' : 'Close Store Manually'}
+              </button>
+            </div>
           </div>
         </div>
       )}

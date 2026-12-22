@@ -482,7 +482,12 @@ const TablesPage = () => {
         taxAmount: res.data.taxAmount || 0,
         taxBreakdown: res.data.taxBreakdown || [],
         paymentMethod,
-        customerPhone: billingDetail?.customerPhone || ''
+        customerPhone: billingDetail?.customerPhone || '',
+        customerName: billingDetail?.customerName || '',
+        orders: billingDetail?.orders || [],
+        restaurantName: billingDetail?.billingConfig?.restaurantName || 'Yummy Bites',
+        gstin: billingDetail?.billingConfig?.gstin || '',
+        placedAt: billingDetail?.orders?.[0]?.placed_at || new Date().toISOString()
       });
       fetchTables();
       fetchPendingBilling();

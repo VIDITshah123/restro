@@ -2,20 +2,17 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useSessionStore, useCartStore } from '../../store';
 import api from '../../api';
-import { ShoppingCart, Receipt, X, CheckCircle, Plus, Minus, CreditCard, FileText, BellRing, Flag, Leaf, Ruler, UtensilsCrossed } from 'lucide-react';
+import { ShoppingCart, Receipt, X, CheckCircle, CreditCard, FileText, BellRing, Flag, Leaf, UtensilsCrossed } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
 import {
-  PREP_CHOICES,
-  QUICK_KITCHEN_NOTES,
   getDishSizes,
   getDishAddons,
-  getDisplayBasePrice,
-  computeCustomizedUnitTotals,
-  formatCustomizationNotes
+  getDisplayBasePrice
 } from '../../utils/menuCustomization';
 import { getMenuTheme } from '../../utils/menuThemes';
+import DishCustomizationModal from '../../components/customer/DishCustomizationModal';
 
 const MenuPage = () => {
   const { tableId } = useParams();
@@ -29,8 +26,13 @@ const MenuPage = () => {
   const [activeCategory, setActiveCategory] = useState('All');
   const [isVegOnly, setIsVegOnly] = useState(false);
   const [pureVeg, setPureVeg] = useState(false);
+  const [dietaryMode, setDietaryMode] = useState('all');
   const [menuShowPhotos, setMenuShowPhotos] = useState(true);
   const [menuThemeKey, setMenuThemeKey] = useState('midnight_gold');
+  const [customThemes, setCustomThemes] = useState([]);
+  const [presetOverrides, setPresetOverrides] = useState({});
+  const [storeClosed, setStoreClosed] = useState(false);
+  const [storeClosingTime, setStoreClosingTime] = useState('04:00');
   const [qrMenuEnabled, setQrMenuEnabled] = useState(true);
   const [cartPurgedNotice, setCartPurgedNotice] = useState(false);
   const [search, setSearch] = useState('');
@@ -39,15 +41,6 @@ const MenuPage = () => {
   const [recommendations, setRecommendations] = useState([]);
 
   const [customizingItem, setCustomizingItem] = useState(null);
-  const [customOptions, setCustomOptions] = useState({
-    selectedSize: null,
-    selectedVariants: [],
-    vegType: 'Regular',
-    selectedExtraTags: [],
-    noMushroom: false,
-    text: ''
-  });
-  const [customQty, setCustomQty] = useState(1);
   const [showBillPopup, setShowBillPopup] = useState(false);
   const [billRequested, setBillRequested] = useState(false);
   const [billAmount, setBillAmount] = useState(0);
@@ -56,46 +49,7 @@ const MenuPage = () => {
   const [billOrders, setBillOrders] = useState([]);
 
   const handleAddClick = (item) => {
-    const sizes = getDishSizes(item);
     setCustomizingItem(item);
-    setCustomOptions({
-      selectedSize: sizes.length > 0 ? sizes[0] : null,
-      selectedVariants: [],
-      vegType: 'Regular',
-      selectedExtraTags: [],
-      noMushroom: false,
-      text: ''
-    });
-    setCustomQty(1);
-  };
-
-  const confirmAdd = () => {
-    if (!customizingItem) return;
-    const totals = computeCustomizedUnitTotals({
-      item: customizingItem,
-      selectedSize: customOptions.selectedSize,
-      selectedAddons: customOptions.selectedVariants
-    });
-    const noteText = formatCustomizationNotes({
-      selectedSize: customOptions.selectedSize,
-      prepChoice: customOptions.vegType,
-      selectedExtraTags: customOptions.selectedExtraTags,
-      noMushroom: customOptions.noMushroom,
-      selectedAddons: customOptions.selectedVariants,
-      customNote: customOptions.text
-    });
-
-    addItem({
-      menuItemId: customizingItem.id,
-      name: customizingItem.name,
-      price: totals.unitPrice,
-      cost_price: totals.unitCost,
-      is_veg: customizingItem.is_veg,
-      specialNotes: noteText,
-      quantity: customQty
-    });
-    setCustomizingItem(null);
-    setCustomQty(1);
   };
 
   const activeTableIdForApi = pageResolvedTableId || tableId;
@@ -140,16 +94,19 @@ const MenuPage = () => {
         api.get('/menu/categories'),
         api.get('/settings/billing-config').catch(() => null)
       ]);
+      const cfg = cfgRes?.data?.data || {};
       const nextPureVeg = overridePureVeg !== null
         ? Boolean(overridePureVeg)
-        : Boolean(cfgRes?.data?.data?.pureVeg ?? menuRes.data?.pureVeg);
+        : Boolean(cfg.pureVeg ?? menuRes.data?.pureVeg);
 
-      if (cfgRes?.data?.data?.menuShowPhotos !== undefined) {
-        setMenuShowPhotos(Boolean(cfgRes.data.data.menuShowPhotos));
-      }
-      if (cfgRes?.data?.data?.menuTheme) {
-        setMenuThemeKey(cfgRes.data.data.menuTheme);
-      }
+      if (cfg.dietaryMode) setDietaryMode(cfg.dietaryMode);
+      else if (overridePureVeg !== null) setDietaryMode(nextPureVeg ? 'pure_veg' : 'all');
+      if (cfg.menuShowPhotos !== undefined) setMenuShowPhotos(Boolean(cfg.menuShowPhotos));
+      if (cfg.menuTheme) setMenuThemeKey(cfg.menuTheme);
+      if (Array.isArray(cfg.customThemes)) setCustomThemes(cfg.customThemes);
+      if (cfg.presetOverrides && typeof cfg.presetOverrides === 'object') setPresetOverrides(cfg.presetOverrides);
+      if (cfg.storeClosed !== undefined) setStoreClosed(Boolean(cfg.storeClosed));
+      if (cfg.storeClosingTime) setStoreClosingTime(cfg.storeClosingTime);
 
       const feats = cfgRes?.data?.data?.features || {};
       const qrEnabled = feats.qrMenu !== false;
@@ -278,16 +235,26 @@ const MenuPage = () => {
 
     socket.on('settings:billingUpdated', (cfg) => {
       refreshLiveOrderSummary(roomTableId);
+      if (cfg?.dietaryMode) setDietaryMode(cfg.dietaryMode);
       if (cfg?.menuShowPhotos !== undefined) setMenuShowPhotos(Boolean(cfg.menuShowPhotos));
       if (cfg?.menuTheme) setMenuThemeKey(cfg.menuTheme);
+      if (Array.isArray(cfg?.customThemes)) setCustomThemes(cfg.customThemes);
+      if (cfg?.presetOverrides) setPresetOverrides(cfg.presetOverrides);
+      if (cfg?.storeClosed !== undefined) setStoreClosed(Boolean(cfg.storeClosed));
+      if (cfg?.storeClosingTime) setStoreClosingTime(cfg.storeClosingTime);
       if (cfg && cfg.pureVeg !== undefined) {
         fetchMenuCatalog(cfg.pureVeg);
       }
     });
 
     socket.on('settings:restaurantUpdated', (payload) => {
+      if (payload?.dietaryMode) setDietaryMode(payload.dietaryMode);
       if (payload?.menuShowPhotos !== undefined) setMenuShowPhotos(Boolean(payload.menuShowPhotos));
       if (payload?.menuTheme) setMenuThemeKey(payload.menuTheme);
+      if (Array.isArray(payload?.customThemes)) setCustomThemes(payload.customThemes);
+      if (payload?.presetOverrides) setPresetOverrides(payload.presetOverrides);
+      if (payload?.storeClosed !== undefined) setStoreClosed(Boolean(payload.storeClosed));
+      if (payload?.storeClosingTime) setStoreClosingTime(payload.storeClosingTime);
       fetchMenuCatalog(payload?.pureVeg ?? null);
     });
 
@@ -447,7 +414,8 @@ const MenuPage = () => {
     return a.is_available ? -1 : 1;
   });
 
-  const theme = getMenuTheme(menuThemeKey);
+  const theme = getMenuTheme(menuThemeKey, customThemes, presetOverrides);
+  const s = theme.styles || {};
 
   if (!qrMenuEnabled) {
     return (
@@ -462,22 +430,38 @@ const MenuPage = () => {
     );
   }
 
+  if (storeClosed) {
+    return (
+      <div className={`min-h-screen flex items-center justify-center p-6 text-center font-sans ${theme.pageBg}`} style={s.pageStyle}>
+        <div className={`max-w-md w-full border rounded-3xl p-8 space-y-3 shadow-2xl ${theme.modalBg}`} style={s.modalStyle}>
+          <h1 className={`text-2xl font-serif font-black ${theme.priceText}`} style={s.priceStyle}>Store Currently Closed</h1>
+          <p className={`text-sm leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>
+            We are closed for orders right now (Daily closing time: {storeClosingTime}). Please check back during operating hours or ask our staff for assistance.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className={`min-h-screen pb-32 font-sans transition-colors duration-300 ${theme.pageBg}`}>
+    <div className={`min-h-screen pb-32 font-sans transition-colors duration-300 ${theme.pageBg}`} style={s.pageStyle}>
       {/* Header (Glassmorphism) */}
-      <header className={`sticky top-0 backdrop-blur-xl border-b shadow-md z-50 px-4 sm:px-5 py-3.5 sm:py-4 flex justify-between items-center transition-all duration-300 ${theme.headerBg}`}>
+      <header
+        className={`sticky top-0 backdrop-blur-xl border-b shadow-md z-50 px-4 sm:px-5 py-3.5 sm:py-4 flex justify-between items-center transition-all duration-300 ${theme.headerBg}`}
+        style={s.headerStyle}
+      >
         <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }}>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className={`text-2xl sm:text-3xl font-serif font-black tracking-tight ${theme.brandTitle}`}>Yummy Bites</h1>
+            <h1 className={`text-2xl sm:text-3xl font-serif font-black tracking-tight ${theme.brandTitle}`} style={s.brandStyle}>Yummy Bites</h1>
             {pureVeg && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 text-[11px] font-bold">
                 <Leaf size={11} />
-                Pure Veg
+                {dietaryMode === 'veg_jain' ? 'Veg & Jain' : 'Pure Veg'}
               </span>
             )}
           </div>
-          <p className={`text-xs font-medium uppercase tracking-widest mt-1 flex items-center gap-2 ${theme.subAccentText}`}>
-            <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${theme.dotAccent}`}></span>
+          <p className={`text-xs font-medium uppercase tracking-widest mt-1 flex items-center gap-2 ${theme.subAccentText}`} style={s.subAccentStyle}>
+            <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${theme.dotAccent}`} style={s.dotStyle}></span>
             Table {tableNumber || '...'}
           </p>
         </motion.div>
@@ -489,6 +473,7 @@ const MenuPage = () => {
                 ? `px-3.5 py-2 ${theme.billBtnActive}`
                 : `p-2.5 ${theme.billBtnIdle}`
             }`}
+            style={billOrders.length > 0 ? s.billBtnActiveStyle : s.billBtnIdleStyle}
             title="View Table's Current Order & Running Total"
           >
             <Receipt size={18} strokeWidth={1.75} />
@@ -523,6 +508,7 @@ const MenuPage = () => {
             type="text"
             placeholder="Search your cravings..."
             className={`w-full pl-11 pr-4 py-3 border rounded-2xl transition-all outline-none font-medium text-sm sm:text-base ${theme.inputBg}`}
+            style={s.inputStyle}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -539,13 +525,14 @@ const MenuPage = () => {
                 onClick={() => setActiveCategory(cat)}
                 className={`whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 border cursor-pointer
                   ${activeCategory === cat ? theme.pillActive : theme.pillIdle}`}
+                style={activeCategory === cat ? s.pillActiveStyle : s.pillIdleStyle}
               >
                 {cat}
               </motion.button>
             ))}
           </div>
           {!pureVeg && (
-            <motion.label initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }} className={`flex items-center space-x-2 shrink-0 px-2.5 py-2 rounded-xl border cursor-pointer transition-colors ${theme.toggleWrap}`}>
+            <motion.label initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }} className={`flex items-center space-x-2 shrink-0 px-2.5 py-2 rounded-xl border cursor-pointer transition-colors ${theme.toggleWrap}`} style={s.toggleStyle}>
               <input
                 type="checkbox"
                 checked={isVegOnly}
@@ -561,7 +548,7 @@ const MenuPage = () => {
       {/* AI Recommendations */}
       {recommendations.length > 0 && !search && activeCategory === 'All' && (
         <div className="px-4 sm:px-5 pt-1 pb-6 max-w-7xl mx-auto">
-          <h2 className={`text-lg font-black mb-3 flex items-center gap-2 ${theme.sectionTitle}`}>
+          <h2 className={`text-lg font-black mb-3 flex items-center gap-2 ${theme.sectionTitle}`} style={s.sectionTitleStyle}>
             <span className="text-xl">✨</span> Top Picks For You
           </h2>
           <div className="flex overflow-x-auto space-x-3 pb-3 scrollbar-hide">
@@ -573,20 +560,24 @@ const MenuPage = () => {
                   whileHover={{ y: -3 }}
                   whileTap={{ scale: 0.98 }}
                   key={item.id}
-                  className={`min-w-[165px] max-w-[185px] rounded-2xl p-3.5 border flex flex-col justify-between shrink-0 ${theme.recCardBg}`}
+                  onClick={() => handleAddClick(item)}
+                  className={`min-w-[165px] max-w-[185px] rounded-2xl p-3.5 border flex flex-col justify-between shrink-0 cursor-pointer ${theme.recCardBg}`}
+                  style={s.recCardStyle}
                 >
                   <div>
                     <div className="flex justify-between items-start mb-1.5 gap-1.5">
-                      <h3 className={`font-bold text-sm line-clamp-2 leading-tight ${theme.recTitle}`}>{item.name}</h3>
+                      <h3 className={`font-bold text-sm line-clamp-2 leading-tight ${theme.recTitle}`} style={s.cardTextStyle}>{item.name}</h3>
                       {!pureVeg && (
                         <span className={`shrink-0 w-2.5 h-2.5 rounded-full ${item.is_veg ? 'bg-green-500' : 'bg-red-500'} mt-1`}></span>
                       )}
                     </div>
-                    <p className={`font-black text-sm ${theme.recPrice}`}>{hasSizes ? `From ₹${baseDisplay}` : `₹${baseDisplay}`}</p>
+                    <p className={`font-black text-sm ${theme.recPrice}`} style={s.priceStyle}>{hasSizes ? `From ₹${baseDisplay}` : `₹${baseDisplay}`}</p>
                   </div>
                   <button
-                    onClick={() => handleAddClick(item)}
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); handleAddClick(item); }}
                     className={`w-full mt-3 py-2 rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer ${theme.recBtn}`}
+                    style={s.recBtnStyle}
                   >
                     Add +
                   </button>
@@ -605,7 +596,7 @@ const MenuPage = () => {
 
           return (
             <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 + (catIdx * 0.05) }} key={category} className="scroll-mt-28" id={`cat-${category}`}>
-              <h2 className={`text-xl sm:text-2xl font-serif font-black mb-4 sm:mb-5 tracking-wide flex items-center gap-3 ${theme.sectionTitle}`}>
+              <h2 className={`text-xl sm:text-2xl font-serif font-black mb-4 sm:mb-5 tracking-wide flex items-center gap-3 ${theme.sectionTitle}`} style={s.sectionTitleStyle}>
                 <span>{category}</span>
                 <div className={`h-[1px] bg-gradient-to-r ${theme.sectionLine} to-transparent flex-1 mt-0.5`}></div>
               </h2>
@@ -614,13 +605,18 @@ const MenuPage = () => {
                   const sizes = getDishSizes(item);
                   const addons = getDishAddons(item);
                   const displayPrice = getDisplayBasePrice(item);
+                  const cartEntriesForItem = cartItems.filter(c => c.menuItemId === item.id);
+                  const totalInCartQty = cartEntriesForItem.reduce((sum, c) => sum + (c.quantity || 1), 0);
 
                   return (
                     <motion.div
                       whileTap={{ scale: 0.98 }}
                       key={item.id}
                       onClick={() => item.is_available && handleAddClick(item)}
-                      className={`rounded-2xl border p-2.5 sm:p-3.5 flex flex-col justify-between transition-all duration-200 cursor-pointer ${theme.cardBg} ${!item.is_available ? 'opacity-50 grayscale cursor-not-allowed' : ''}`}
+                      className={`rounded-2xl border p-2.5 sm:p-3.5 flex flex-col justify-between transition-all duration-200 cursor-pointer relative ${theme.cardBg} ${
+                        totalInCartQty > 0 ? 'ring-2 ring-rose-500/75 shadow-lg' : ''
+                      } ${!item.is_available ? 'opacity-50 grayscale cursor-not-allowed' : ''}`}
+                      style={s.cardStyle}
                     >
                       {menuShowPhotos ? (
                         <>
@@ -644,6 +640,12 @@ const MenuPage = () => {
                                   <span className={`w-2 h-2 rounded-full ${item.is_veg ? 'bg-green-600' : 'bg-red-600'}`}></span>
                                 </span>
                               )}
+                              {totalInCartQty > 0 && (
+                                <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white shadow flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                                  {totalInCartQty} in cart
+                                </span>
+                              )}
                               {sizes.length > 0 && (
                                 <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-black/75 text-amber-300 backdrop-blur-sm">
                                   {sizes.length} Sizes
@@ -651,19 +653,31 @@ const MenuPage = () => {
                               )}
                             </div>
 
-                            <h3 className={`font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`}>{item.name}</h3>
+                            <h3 className={`font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`} style={s.cardTextStyle}>{item.name}</h3>
                             {item.description && (
-                              <p className={`text-[11px] sm:text-xs line-clamp-2 mt-1 leading-relaxed ${theme.cardMuted}`}>{item.description}</p>
+                              <p className={`text-[11px] sm:text-xs line-clamp-2 mt-1 leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>{item.description}</p>
+                            )}
+                            {cartEntriesForItem.length > 0 && (
+                              <div className="mt-2 space-y-0.5 rounded-lg px-2 py-1 bg-rose-500/10 border border-rose-500/25">
+                                {cartEntriesForItem.slice(0, 2).map((ce, cIdx) => (
+                                  <p key={cIdx} className="text-[10px] font-bold text-rose-500 truncate">
+                                    {ce.quantity}× {ce.specialNotes || 'Regular'}
+                                  </p>
+                                ))}
+                                {cartEntriesForItem.length > 2 && (
+                                  <p className="text-[9px] font-bold text-rose-400">+{cartEntriesForItem.length - 2} more variant(s)</p>
+                                )}
+                              </div>
                             )}
                           </div>
 
-                          <div className="pt-2.5 mt-2 flex items-center justify-between gap-2 border-t border-black/5">
+                          <div className="pt-2.5 mt-2 flex items-center justify-between gap-2 border-t border-current/10">
                             <div>
-                              <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`}>
+                              <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
                                 {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
                               </p>
                               {(sizes.length > 0 || addons.length > 0) && (
-                                <p className={`text-[10px] ${theme.cardMuted}`}>Customizable</p>
+                                <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Customizable</p>
                               )}
                             </div>
                             <button
@@ -673,48 +687,67 @@ const MenuPage = () => {
                               className={`font-black px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs uppercase tracking-wider transition-all shrink-0 cursor-pointer ${
                                 !item.is_available ? theme.soldOutBtn : theme.addBtn
                               }`}
+                              style={item.is_available ? (totalInCartQty > 0 ? s.primaryCtaStyle : s.addBtnStyle) : undefined}
                             >
-                              {!item.is_available ? 'Sold Out' : 'Add +'}
+                              {!item.is_available ? 'Sold Out' : (totalInCartQty > 0 ? `Add + (${totalInCartQty})` : 'Add +')}
                             </button>
                           </div>
                         </>
                       ) : (
-                        /* Photo-Free Editorial Card Layout */
+                        /* Photo-Free Editorial Card Layout (zero Veg badge when Pure Veg / Veg & Jain active) */
                         <>
                           <div>
-                            <div className="flex items-center justify-between gap-1.5 mb-2">
-                              {!pureVeg ? (
-                                <span className={`w-3.5 h-3.5 border rounded-sm flex items-center justify-center shrink-0 ${item.is_veg ? 'border-green-600' : 'border-red-600'}`}>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${item.is_veg ? 'bg-green-600' : 'bg-red-600'}`}></span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600">
-                                  <Leaf size={11} /> Veg
-                                </span>
-                              )}
-                              {sizes.length > 0 ? (
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${theme.tagPill}`}>
-                                  {sizes.length} Sizes
-                                </span>
-                              ) : addons.length > 0 ? (
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.tagPill}`}>
-                                  +Add-ons
-                                </span>
-                              ) : null}
-                            </div>
+                            {(!pureVeg || sizes.length > 0 || addons.length > 0 || totalInCartQty > 0) && (
+                              <div className="flex items-center justify-between gap-1.5 mb-2">
+                                <div className="flex items-center gap-1.5">
+                                  {!pureVeg && (
+                                    <span className={`w-3.5 h-3.5 border rounded-sm flex items-center justify-center shrink-0 ${item.is_veg ? 'border-green-600' : 'border-red-600'}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full ${item.is_veg ? 'bg-green-600' : 'bg-red-600'}`}></span>
+                                    </span>
+                                  )}
+                                  {totalInCartQty > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                                      {totalInCartQty} Added
+                                    </span>
+                                  )}
+                                </div>
+                                {sizes.length > 0 ? (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${theme.tagPill}`} style={s.tagPillStyle}>
+                                    {sizes.length} Sizes
+                                  </span>
+                                ) : addons.length > 0 ? (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.tagPill}`} style={s.tagPillStyle}>
+                                    +Add-ons
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
 
-                            <h3 className={`font-serif font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`}>{item.name}</h3>
+                            <h3 className={`font-serif font-bold text-sm sm:text-base leading-snug line-clamp-2 ${theme.cardText}`} style={s.cardTextStyle}>{item.name}</h3>
                             {item.description && (
-                              <p className={`text-[11px] sm:text-xs line-clamp-2 mt-1 leading-relaxed ${theme.cardMuted}`}>{item.description}</p>
+                              <p className={`text-[11px] sm:text-xs line-clamp-2 mt-1 leading-relaxed ${theme.cardMuted}`} style={s.cardMutedStyle}>{item.description}</p>
+                            )}
+                            {cartEntriesForItem.length > 0 && (
+                              <div className="mt-2 space-y-0.5 rounded-lg px-2 py-1 bg-rose-500/10 border border-rose-500/25">
+                                {cartEntriesForItem.slice(0, 2).map((ce, cIdx) => (
+                                  <p key={cIdx} className="text-[10px] font-bold text-rose-500 truncate">
+                                    {ce.quantity}× {ce.specialNotes || 'Regular'}
+                                  </p>
+                                ))}
+                                {cartEntriesForItem.length > 2 && (
+                                  <p className="text-[9px] font-bold text-rose-400">+{cartEntriesForItem.length - 2} more variant(s)</p>
+                                )}
+                              </div>
                             )}
                           </div>
 
                           <div className="pt-3 mt-3 border-t border-current/10 flex items-center justify-between gap-2">
                             <div>
-                              <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`}>
+                              <p className={`font-black text-sm sm:text-base tracking-tight ${theme.priceText}`} style={s.priceStyle}>
                                 {sizes.length > 0 ? `From ₹${displayPrice}` : `₹${displayPrice}`}
                               </p>
-                              <p className={`text-[10px] ${theme.cardMuted}`}>Jain / Regular</p>
+                              <p className={`text-[10px] ${theme.cardMuted}`} style={s.cardMutedStyle}>Jain / Regular</p>
                             </div>
                             <button
                               type="button"
@@ -723,8 +756,9 @@ const MenuPage = () => {
                               className={`font-black px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs uppercase tracking-wider transition-all shrink-0 cursor-pointer ${
                                 !item.is_available ? theme.soldOutBtn : theme.addBtn
                               }`}
+                              style={item.is_available ? (totalInCartQty > 0 ? s.primaryCtaStyle : s.addBtnStyle) : undefined}
                             >
-                              {!item.is_available ? 'Sold Out' : 'Add +'}
+                              {!item.is_available ? 'Sold Out' : (totalInCartQty > 0 ? `Add + (${totalInCartQty})` : 'Add +')}
                             </button>
                           </div>
                         </>
@@ -738,242 +772,17 @@ const MenuPage = () => {
         })}
       </div>
 
-      {/* Customization Modal */}
-      <AnimatePresence>
-        {customizingItem && (() => {
-          const sizes = getDishSizes(customizingItem);
-          const addons = getDishAddons(customizingItem);
-          const totals = computeCustomizedUnitTotals({
-            item: customizingItem,
-            selectedSize: customOptions.selectedSize,
-            selectedAddons: customOptions.selectedVariants
-          });
-
-          let parsedTags = [];
-          try {
-            parsedTags = typeof customizingItem.tags === 'string' ? JSON.parse(customizingItem.tags) : (customizingItem.tags || []);
-          } catch {
-            parsedTags = [];
-          }
-          const extraTags = (Array.isArray(parsedTags) ? parsedTags : []).filter((t) => {
-            const low = String(t).trim().toLowerCase();
-            if (['regular', 'jain', 'half jain'].includes(low)) return false;
-            if (pureVeg && /non[-_\s]?veg|egg/i.test(low)) return false;
-            return true;
-          });
-
-          const toggleQuickNote = (noteText) => {
-            const parts = (customOptions.text || '')
-              .split(',')
-              .map(s => s.trim())
-              .filter(Boolean);
-            const exists = parts.some(p => p.toLowerCase() === noteText.toLowerCase());
-            const next = exists
-              ? parts.filter(p => p.toLowerCase() !== noteText.toLowerCase())
-              : [...parts, noteText];
-            setCustomOptions(p => ({ ...p, text: next.join(', ') }));
-          };
-
-          return (
-          <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setCustomizingItem(null)}>
-            <motion.div
-              initial={{ y: "100%", opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: "100%", opacity: 0 }}
-              transition={{ type: "spring", damping: 25, stiffness: 300 }}
-              onClick={e => e.stopPropagation()}
-              className={`w-full sm:w-[480px] sm:rounded-3xl rounded-t-3xl p-6 pb-8 shadow-[0_-10px_40px_rgba(0,0,0,0.6)] border flex flex-col max-h-[90vh] ${theme.modalBg}`}
-            >
-              <div className="flex justify-between items-start mb-5 shrink-0">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-serif font-black tracking-wide">{customizingItem.name}</h2>
-                  <p className={`text-sm font-semibold mt-0.5 ${theme.priceText}`}>
-                    {customOptions.selectedSize ? `${customOptions.selectedSize.name} · ₹${totals.basePrice}` : `₹${totals.basePrice}`}
-                  </p>
-                </div>
-                <button onClick={() => setCustomizingItem(null)} className={`rounded-full p-2 border cursor-pointer ${theme.secondaryCta}`}>✕</button>
-              </div>
-
-              <div className="space-y-5 overflow-y-auto pr-1 scrollbar-hide pb-4 flex-1">
-                {/* Step 1: Sizes (e.g. 8 inch, 10 inch, 14 inch) */}
-                {sizes.length > 0 && (
-                  <div>
-                    <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs flex items-center gap-1.5 opacity-80">
-                      <Ruler size={14} /> Choose Size
-                    </h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {sizes.map((sz) => {
-                        const isSelected = customOptions.selectedSize?.id === sz.id;
-                        return (
-                          <button
-                            key={sz.id}
-                            type="button"
-                            onClick={() => setCustomOptions(p => ({ ...p, selectedSize: sz }))}
-                            className={`p-3 border rounded-xl text-left transition-all cursor-pointer ${isSelected ? theme.modalSelected : theme.modalSurface}`}
-                          >
-                            <div className="text-sm font-bold">{sz.name}</div>
-                            <div className={`text-xs font-black mt-0.5 ${theme.priceText}`}>₹{sz.price}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Step 2: Preparation Style (Regular / Jain / Half Jain + extra tags) */}
-                <div>
-                  <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Preparation Preference</h3>
-                  <div className="grid grid-cols-3 gap-2">
-                    {PREP_CHOICES.map((opt) => {
-                      const isSelected = customOptions.vegType === opt;
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() => setCustomOptions(p => ({ ...p, vegType: opt }))}
-                          className={`py-2.5 px-3 border rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${isSelected ? theme.modalSelected : theme.modalSurface}`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {extraTags.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mt-2.5">
-                      {extraTags.map((tag) => {
-                        const active = customOptions.selectedExtraTags.includes(tag);
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => setCustomOptions(p => ({
-                              ...p,
-                              selectedExtraTags: active ? p.selectedExtraTags.filter(t => t !== tag) : [...p.selectedExtraTags, tag]
-                            }))}
-                            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${active ? theme.modalSelected : theme.modalSurface}`}
-                          >
-                            {tag}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Step 3: Add-ons */}
-                {addons.length > 0 && (
-                  <div>
-                    <h3 className="font-serif font-bold tracking-wider mb-2.5 uppercase text-xs opacity-80">Extra Add-ons</h3>
-                    <div className="space-y-2">
-                      {addons.map(v => {
-                        const isSelected = customOptions.selectedVariants.some(sv => sv.id === v.id);
-                        return (
-                          <label key={v.id} className={`flex items-center justify-between p-3 border rounded-xl cursor-pointer transition-all ${isSelected ? theme.modalSelected : theme.modalSurface}`}>
-                            <div className="flex items-center gap-3">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => {
-                                  setCustomOptions(p => {
-                                    const exists = p.selectedVariants.some(sv => sv.id === v.id);
-                                    return {
-                                      ...p,
-                                      selectedVariants: exists ? p.selectedVariants.filter(sv => sv.id !== v.id) : [...p.selectedVariants, v]
-                                    };
-                                  });
-                                }}
-                                className="accent-amber-500 w-4 h-4 rounded"
-                              />
-                              <span className="text-sm font-medium">{v.name}</span>
-                            </div>
-                            {v.price !== 0 && (
-                              <span className={`text-sm font-black ${theme.priceText}`}>
-                                {v.price > 0 ? `+₹${v.price}` : `-₹${Math.abs(v.price)}`}
-                              </span>
-                            )}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Mushroom checkbox */}
-                {customizingItem.name.toLowerCase().includes('mushroom') && (
-                  <div>
-                    <label className={`flex items-center gap-3 cursor-pointer p-3 border rounded-xl transition-all ${theme.modalSurface}`}>
-                      <input type="checkbox" checked={customOptions.noMushroom} onChange={(e) => setCustomOptions(p => ({ ...p, noMushroom: e.target.checked }))} className="accent-amber-500 w-4 h-4" />
-                      <span className="text-sm font-medium">Without Mushroom</span>
-                    </label>
-                  </div>
-                )}
-
-                {/* Special Instructions */}
-                <div>
-                  <h3 className="font-serif font-bold tracking-wider mb-2 uppercase text-xs opacity-80">Special Instructions</h3>
-                  <div className="flex flex-wrap gap-1.5 mb-2.5">
-                    {QUICK_KITCHEN_NOTES.map((qn) => {
-                      const active = (customOptions.text || '').toLowerCase().includes(qn.toLowerCase());
-                      return (
-                        <button
-                          key={qn}
-                          type="button"
-                          onClick={() => toggleQuickNote(qn)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-all ${active ? theme.modalSelected : theme.modalSurface}`}
-                        >
-                          {qn}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <textarea
-                    rows="2"
-                    placeholder="Write any specific preferences here..."
-                    value={customOptions.text}
-                    onChange={(e) => setCustomOptions(p => ({ ...p, text: e.target.value }))}
-                    className={`w-full border rounded-xl p-3 text-sm focus:outline-none transition-all ${theme.inputBg}`}
-                  ></textarea>
-                </div>
-
-                {/* Quantity Selector */}
-                <div>
-                  <h3 className="font-serif font-bold tracking-wider mb-2 uppercase text-xs opacity-80">Quantity</h3>
-                  <div className={`flex items-center gap-4 rounded-2xl p-2 border w-fit ${theme.modalSurface}`}>
-                    <button
-                      type="button"
-                      onClick={() => setCustomQty(q => Math.max(1, q - 1))}
-                      className={`p-2.5 rounded-xl transition-all ${theme.secondaryCta}`}
-                      disabled={customQty <= 1}
-                    >
-                      <Minus size={18} />
-                    </button>
-                    <span className="font-black text-xl w-8 text-center">{customQty}</span>
-                    <button
-                      type="button"
-                      onClick={() => setCustomQty(q => q + 1)}
-                      className={`p-2.5 rounded-xl transition-all ${theme.secondaryCta}`}
-                    >
-                      <Plus size={18} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 mt-2 shrink-0 border-t border-current/10">
-                <motion.button
-                  whileTap={{ scale: 0.98 }}
-                  onClick={confirmAdd}
-                  className={`w-full font-black py-4 rounded-2xl transition-all flex justify-between items-center px-6 text-base sm:text-lg tracking-wide uppercase cursor-pointer ${theme.primaryCta}`}
-                >
-                  <span>Add to Cart</span>
-                  <span>₹{(totals.unitPrice * customQty).toFixed(0)}</span>
-                </motion.button>
-              </div>
-            </motion.div>
-          </div>
-          );
-        })()}
-      </AnimatePresence>
+      {/* Dish Customization Modal */}
+      <DishCustomizationModal
+        item={customizingItem}
+        pureVeg={pureVeg}
+        theme={theme}
+        onClose={() => setCustomizingItem(null)}
+        onConfirm={(itemPayload) => {
+          addItem(itemPayload);
+          setCustomizingItem(null);
+        }}
+      />
 
       {/* Bill Popup */}
       <AnimatePresence>
@@ -990,50 +799,51 @@ const MenuPage = () => {
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25 }}
-              className="bg-[#0f0f0f] text-gray-200 w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl border border-white/10 shadow-[0_-10px_40px_rgba(0,0,0,0.6)] max-h-[85vh] overflow-y-auto scrollbar-hide"
+              className={`w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl border shadow-[0_-10px_40px_rgba(0,0,0,0.6)] max-h-[85vh] overflow-y-auto scrollbar-hide ${theme.modalBg}`}
+              style={s.modalStyle}
               onClick={e => e.stopPropagation()}
             >
               {billRequested ? (
                 <div className="p-10 text-center">
-                  <CheckCircle size={64} className="text-amber-500 mx-auto mb-5" />
-                  <h3 className="text-2xl font-serif font-black text-amber-500 tracking-wide">Bill Requested!</h3>
-                  <p className="text-gray-400 mt-3 text-sm">Your bill request has been sent to the admin.</p>
-                  <p className="text-xs text-gray-500 mt-2">A waiter will bring the bill shortly.</p>
+                  <CheckCircle size={64} className={`mx-auto mb-5 ${theme.priceText}`} style={s.priceStyle} />
+                  <h3 className={`text-2xl font-serif font-black tracking-wide ${theme.priceText}`} style={s.priceStyle}>Bill Requested!</h3>
+                  <p className={`mt-3 text-sm ${theme.cardMuted}`} style={s.cardMutedStyle}>Your bill request has been sent to the admin.</p>
+                  <p className={`text-xs mt-2 ${theme.cardMuted}`} style={s.cardMutedStyle}>A waiter will bring the bill shortly.</p>
                 </div>
               ) : (
                 <>
-                  <div className="sticky top-0 bg-[#0f0f0f]/95 backdrop-blur-xl border-b border-white/10 px-6 py-5 flex justify-between items-center z-10">
+                  <div className={`sticky top-0 backdrop-blur-xl border-b border-current/10 px-6 py-5 flex justify-between items-center z-10 ${theme.modalBg}`} style={s.modalStyle}>
                     <div>
-                      <h2 className="text-xl font-serif font-black tracking-wide text-gray-100">Your Table&apos;s Current Order</h2>
-                      <p className="text-amber-500 text-xs mt-1 uppercase tracking-widest font-bold">{tableNumber} · Live Running Total</p>
+                      <h2 className="text-xl font-serif font-black tracking-wide">Your Table&apos;s Current Order</h2>
+                      <p className={`text-xs mt-1 uppercase tracking-widest font-bold ${theme.priceText}`} style={s.priceStyle}>{tableNumber} · Live Running Total</p>
                     </div>
-                    <button onClick={() => setShowBillPopup(false)} className="text-gray-500 hover:text-amber-500 bg-white/5 hover:bg-white/10 rounded-full p-2 transition-colors border border-transparent hover:border-amber-500/30">
+                    <button onClick={() => setShowBillPopup(false)} className={`rounded-full p-2 transition-colors border cursor-pointer ${theme.secondaryCta}`} style={s.secondaryCtaStyle}>
                       <X size={20} />
                     </button>
                   </div>
 
                   {billOrders.length === 0 ? (
                     <div className="p-10 text-center">
-                      <p className="text-gray-500 text-lg font-serif italic">No orders placed yet</p>
+                      <p className={`text-lg font-serif italic ${theme.cardMuted}`} style={s.cardMutedStyle}>No orders placed yet</p>
                     </div>
                   ) : (
                     <>
                       <div className="px-6 py-5 space-y-5">
                         {billOrders.map(order => (
-                          <div key={order.id} className="border border-white/10 rounded-2xl overflow-hidden bg-white/5">
-                            <div className="bg-black/40 px-5 py-3 flex justify-between items-center text-xs font-bold text-gray-400 uppercase tracking-widest border-b border-white/5">
+                          <div key={order.id} className={`border rounded-2xl overflow-hidden ${theme.modalSurface}`} style={s.modalSurfaceStyle}>
+                            <div className="px-5 py-3 flex justify-between items-center text-xs font-bold opacity-80 uppercase tracking-widest border-b border-current/10">
                               <span>Order #{order.id}</span>
                               {(() => {
                                 const status = order.kot_status || order.status;
                                 if (!status) return null;
                                 const statusMap = {
-                                  placed: { text: 'Placed', color: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
-                                  received: { text: 'In Kitchen', color: 'bg-purple-500/10 text-purple-400 border-purple-500/20' },
-                                  preparing: { text: 'Preparing', color: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-                                  ready: { text: 'Ready', color: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
-                                  served: { text: 'Served', color: 'bg-green-500/10 text-green-400 border-green-500/20' }
+                                  placed: { text: 'Placed', color: 'bg-blue-500/15 text-blue-500 border-blue-500/30' },
+                                  received: { text: 'In Kitchen', color: 'bg-purple-500/15 text-purple-500 border-purple-500/30' },
+                                  preparing: { text: 'Preparing', color: 'bg-amber-500/15 text-amber-500 border-amber-500/30' },
+                                  ready: { text: 'Ready', color: 'bg-orange-500/15 text-orange-500 border-orange-500/30' },
+                                  served: { text: 'Served', color: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30' }
                                 };
-                                const badge = statusMap[status] || { text: status.toUpperCase(), color: 'bg-white/10 text-gray-300 border-white/20' };
+                                const badge = statusMap[status] || { text: status.toUpperCase(), color: 'bg-current/10 border-current/20' };
                                 return (
                                   <span className={`px-2 py-0.5 rounded text-[10px] tracking-wider font-black border ${badge.color}`}>
                                     {badge.text}
@@ -1041,61 +851,63 @@ const MenuPage = () => {
                                 );
                               })()}
                             </div>
-                            <div className="divide-y divide-white/5">
+                            <div className="divide-y divide-current/10">
                               {order.items.map(item => (
                                 <div key={item.id} className="px-5 py-3.5 flex justify-between items-start">
                                   <div className="flex-1">
-                                    <p className="text-sm font-medium text-gray-200">
-                                      <span className="text-amber-500 mr-1">{item.quantity}x</span> {item.name}
+                                    <p className="text-sm font-semibold">
+                                      <span className={`mr-1 font-black ${theme.priceText}`} style={s.priceStyle}>{item.quantity}x</span> {item.name}
                                     </p>
                                     {item.special_notes && (
-                                      <p className="text-xs text-amber-500/60 font-medium mt-1">
+                                      <p className={`text-xs font-medium mt-1 ${theme.cardMuted}`} style={s.cardMutedStyle}>
                                         📝 {item.special_notes}
                                       </p>
                                     )}
                                   </div>
-                                  <span className="text-sm font-black text-gray-300 ml-4">₹{item.price * item.quantity}</span>
+                                  <span className="text-sm font-black ml-4">₹{item.price * item.quantity}</span>
                                 </div>
                               ))}
                             </div>
-                            <div className="px-5 py-3 bg-black/40 flex justify-between text-sm font-bold border-t border-white/5">
-                              <span className="text-gray-400">Subtotal</span>
-                              <span className="text-amber-500">₹{order.total_amount}</span>
+                            <div className="px-5 py-3 flex justify-between text-sm font-bold border-t border-current/10">
+                              <span className={theme.cardMuted} style={s.cardMutedStyle}>Subtotal</span>
+                              <span className={theme.priceText} style={s.priceStyle}>₹{order.total_amount}</span>
                             </div>
                           </div>
                         ))}
 
-                        <div className="border-t-2 border-white/10 rounded-xl px-2 mt-6 pt-4 space-y-1.5">
-                          <div className="flex justify-between text-xs text-gray-400">
+                        <div className="border-t-2 border-current/15 rounded-xl px-2 mt-6 pt-4 space-y-1.5">
+                          <div className={`flex justify-between text-xs ${theme.cardMuted}`} style={s.cardMutedStyle}>
                             <span>Items Subtotal</span>
                             <span>₹{Number(billSubtotal).toFixed(2)}</span>
                           </div>
                           {billTaxBreakdown.map((t, idx) => (
-                            <div key={idx} className="flex justify-between text-xs text-gray-400">
+                            <div key={idx} className={`flex justify-between text-xs ${theme.cardMuted}`} style={s.cardMutedStyle}>
                               <span>{t.name}{t.type === 'percent' ? ` (${t.rate}%)` : ''}</span>
                               <span>+₹{Number(t.amount).toFixed(2)}</span>
                             </div>
                           ))}
                           <div className="flex justify-between items-center pt-2">
-                            <span className="text-lg font-serif text-gray-300 tracking-wider">Grand Total</span>
-                            <span className="text-3xl font-black text-amber-500">₹{Number(billAmount).toFixed(2)}</span>
+                            <span className="text-lg font-serif tracking-wider">Grand Total</span>
+                            <span className={`text-3xl font-black ${theme.priceText}`} style={s.priceStyle}>₹{Number(billAmount).toFixed(2)}</span>
                           </div>
                         </div>
                       </div>
 
-                      <div className="sticky bottom-0 bg-[#0f0f0f]/95 backdrop-blur-xl border-t border-white/10 px-6 py-5 space-y-3 pb-safe z-10">
+                      <div className={`sticky bottom-0 backdrop-blur-xl border-t border-current/10 px-6 py-5 space-y-3 pb-safe z-10 ${theme.modalBg}`} style={s.modalStyle}>
                         <button
                           onClick={() => {
                             alert('Online payment coming soon!');
                           }}
-                          className="w-full bg-white/5 border border-white/10 text-gray-300 font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 hover:bg-white/10 hover:text-white transition-colors uppercase tracking-wider text-sm"
+                          className={`w-full border font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 transition-colors uppercase tracking-wider text-sm cursor-pointer ${theme.secondaryCta}`}
+                          style={s.secondaryCtaStyle}
                         >
                           <CreditCard size={18} />
                           Pay Online
                         </button>
                         <button
                           onClick={submitBillRequest}
-                          className="w-full bg-gradient-to-r from-amber-600 to-amber-500 text-black font-black py-4 rounded-xl flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.4)] hover:scale-[1.02] transition-all uppercase tracking-wider text-sm"
+                          className={`w-full font-black py-4 rounded-xl flex items-center justify-center gap-2 hover:scale-[1.01] transition-all uppercase tracking-wider text-sm cursor-pointer ${theme.primaryCta}`}
+                          style={s.primaryCtaStyle}
                         >
                           <FileText size={18} />
                           Request Bill
@@ -1120,9 +932,10 @@ const MenuPage = () => {
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
             onClick={() => navigate('/cart')}
             className={`fixed bottom-6 left-4 sm:left-6 right-20 z-40 border rounded-2xl p-3.5 sm:p-4 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl flex items-center justify-between cursor-pointer transition-all group ${theme.cartBarBg}`}
+            style={s.cartBarStyle}
           >
             <div className="flex items-center gap-3">
-              <div className={`p-2.5 rounded-xl group-hover:scale-110 transition-transform ${theme.cartBadge}`}>
+              <div className={`p-2.5 rounded-xl group-hover:scale-110 transition-transform ${theme.cartBadge}`} style={s.cartBadgeStyle}>
                 <ShoppingCart size={20} strokeWidth={2} />
               </div>
               <div>
@@ -1145,12 +958,13 @@ const MenuPage = () => {
                   initial={{ scale: 0.9 }}
                   animate={{ scale: 1 }}
                   className="text-lg font-black text-amber-400"
+                  style={s.priceStyle}
                 >
                   ₹{cartTotal}
                 </motion.p>
                 <p className="text-[10px] opacity-60 font-bold uppercase tracking-wider">Subtotal</p>
               </div>
-              <div className="bg-amber-500 text-black font-black text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-[0_4px_12px_rgba(245,158,11,0.2)] group-hover:bg-amber-400 transition-all">
+              <div className={`font-black text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition-all ${theme.primaryCta}`} style={s.primaryCtaStyle}>
                 <span>View Cart</span>
                 <span className="font-serif">→</span>
               </div>
@@ -1172,10 +986,11 @@ const MenuPage = () => {
               initial={{ y: 50, scale: 0.95 }}
               animate={{ y: 0, scale: 1 }}
               exit={{ y: 50, scale: 0.95 }}
-              className="bg-[#0f0f0f] border border-white/10 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+              className={`border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh] ${theme.modalBg}`}
+              style={s.modalStyle}
             >
               {/* Modal Header */}
-              <div className="px-6 py-5 border-b border-white/5 flex justify-between items-center bg-black/40">
+              <div className="px-6 py-5 border-b border-current/10 flex justify-between items-center">
                 <h3 className="text-lg font-serif font-black tracking-wide flex items-center gap-2">
                   <Flag className="text-red-500" size={18} />
                   Report an Issue
@@ -1188,7 +1003,8 @@ const MenuPage = () => {
                     setSelectedChip('');
                     setReportDescription('');
                   }}
-                  className="p-1.5 hover:bg-white/5 rounded-full text-gray-500 hover:text-white transition-colors cursor-pointer"
+                  className={`p-1.5 rounded-full transition-colors cursor-pointer ${theme.secondaryCta}`}
+                  style={s.secondaryCtaStyle}
                 >
                   <X size={18} />
                 </button>
@@ -1198,7 +1014,7 @@ const MenuPage = () => {
               <div className="p-6 overflow-y-auto space-y-6 flex-1">
                 {reportStep === 'type' && (
                   <div className="space-y-4">
-                    <p className="text-sm text-gray-400 font-medium">What would you like to report?</p>
+                    <p className={`text-sm font-medium ${theme.cardMuted}`} style={s.cardMutedStyle}>What would you like to report?</p>
                     <button
                       onClick={() => {
                         setSelectedItems([]);
@@ -1206,12 +1022,13 @@ const MenuPage = () => {
                         setReportDescription('');
                         setReportStep('food');
                       }}
-                      className="w-full text-left p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 rounded-xl transition-all flex items-center justify-between group cursor-pointer"
+                      className={`w-full text-left p-4 border rounded-xl transition-all flex items-center justify-between group cursor-pointer ${theme.modalSurface}`}
+                      style={s.modalSurfaceStyle}
                     >
-                      <span className="font-bold text-gray-200 flex items-center gap-3">
+                      <span className="font-bold flex items-center gap-3">
                         <span className="text-xl">🍽️</span> Regarding Food
                       </span>
-                      <span className="text-gray-500 group-hover:text-amber-500 transition-colors font-serif">→</span>
+                      <span className="opacity-60 font-serif">→</span>
                     </button>
                     <button
                       onClick={() => {
@@ -1220,12 +1037,13 @@ const MenuPage = () => {
                         setReportDescription('');
                         setReportStep('other');
                       }}
-                      className="w-full text-left p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 rounded-xl transition-all flex items-center justify-between group cursor-pointer"
+                      className={`w-full text-left p-4 border rounded-xl transition-all flex items-center justify-between group cursor-pointer ${theme.modalSurface}`}
+                      style={s.modalSurfaceStyle}
                     >
-                      <span className="font-bold text-gray-200 flex items-center gap-3">
+                      <span className="font-bold flex items-center gap-3">
                         <span className="text-xl">⚠️</span> Other Issue
                       </span>
-                      <span className="text-gray-500 group-hover:text-amber-500 transition-colors font-serif">→</span>
+                      <span className="opacity-60 font-serif">→</span>
                     </button>
                   </div>
                 )}
@@ -1432,7 +1250,8 @@ const MenuPage = () => {
         onClick={callStaff}
         whileHover={{ scale: 1.1 }}
         whileTap={{ scale: 0.9 }}
-        className="fixed bottom-6 right-6 z-[90] p-4 bg-gradient-to-r from-amber-600 to-amber-500 text-black font-bold rounded-full shadow-[0_0_20px_rgba(245,158,11,0.4)] hover:shadow-[0_0_30px_rgba(245,158,11,0.65)] hover:scale-[1.05] transition-all flex items-center justify-center cursor-pointer border border-amber-400/40"
+        className={`fixed bottom-6 right-6 z-[90] p-4 font-bold rounded-full shadow-xl hover:scale-[1.05] transition-all flex items-center justify-center cursor-pointer border border-current/20 ${theme.primaryCta}`}
+        style={s.primaryCtaStyle}
         title="Call Staff for Assistance"
       >
         <BellRing size={24} />
