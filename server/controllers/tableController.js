@@ -29,11 +29,25 @@ const resolveMergedGroup = (tableId) => {
   const parsedId = isNumeric ? parseInt(raw, 10) : null;
 
   let current = isNumeric
-    ? db.prepare('SELECT * FROM tables WHERE id = ?').get(parsedId)
+    ? db.prepare('SELECT * FROM tables WHERE id = ? AND COALESCE(is_deleted, 0) = 0').get(parsedId)
     : db.prepare('SELECT * FROM tables WHERE LOWER(slug) = LOWER(?) AND COALESCE(is_deleted, 0) = 0').get(raw);
 
+  // Fallback: match normalized table_number (e.g. "table01" -> "Table 01") if old slug/name was deleted & recreated
+  if (!current && !isNumeric) {
+    const normalizedRaw = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normalizedRaw) {
+      const candidates = db.prepare(
+        'SELECT * FROM tables WHERE COALESCE(is_deleted, 0) = 0 AND id NOT IN (9991, 9992)'
+      ).all();
+      current = candidates.find(t =>
+        String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedRaw ||
+        String(t.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedRaw
+      ) || null;
+    }
+  }
+
   if (!current) {
-    return { primaryId: parsedId, primaryTable: null, groupIds: parsedId ? [parsedId] : [] };
+    return { primaryId: null, primaryTable: null, groupIds: [] };
   }
 
   const visited = new Set([current.id]);

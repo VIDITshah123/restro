@@ -72,6 +72,12 @@ export const useCartStore = create(persist((set, get) => ({
   removeNonVegItems: () => set((state) => ({
     items: state.items.filter(i => i.is_veg !== 0 && i.is_veg !== false)
   })),
+  removeMissingItems: (validIds) => set((state) => {
+    const validSet = new Set((validIds || []).map(Number));
+    return {
+      items: state.items.filter(i => validSet.has(Number(i.menuItemId)))
+    };
+  }),
   updateQuantity: (menuItemId, delta, specialNotes) => set((state) => ({
     items: state.items.map(i => {
       if (i.menuItemId === menuItemId && i.specialNotes === specialNotes) {

@@ -225,7 +225,7 @@ const bulkImportMenu = (req, res) => {
   const checkItem = db.prepare(`
     SELECT id, cost_price, swiggy_price, zomato_price, is_available, is_spicy, is_chef_special
     FROM menu_items
-    WHERE name COLLATE NOCASE = ? AND is_hidden = 0
+    WHERE name COLLATE NOCASE = ? AND category COLLATE NOCASE = ? AND is_hidden = 0
   `);
 
   const insertVariant = db.prepare(`
@@ -294,7 +294,7 @@ const bulkImportMenu = (req, res) => {
         const nextZomato = item.zomato_price !== undefined ? parseOptionalPrice(item.zomato_price) : undefined;
         const serializedTags = typeof item.tags === 'string' ? item.tags : JSON.stringify(item.tags || []);
 
-        const existing = checkItem.get(cleanName);
+        const existing = checkItem.get(cleanName, cleanCategory);
         let itemId;
         if (existing) {
           itemId = existing.id;

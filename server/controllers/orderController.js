@@ -199,6 +199,27 @@ const createOrder = (req, res) => {
       });
     }
 
+    const itemIds = [...new Set(items.map(it => parseInt(it.menuItemId || it.menu_item_id || it.id, 10)).filter(Boolean))];
+    if (itemIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MENU_ITEMS_STALE',
+        message: 'Cart has no valid menu items. Please refresh the menu and add items again.'
+      });
+    }
+    const itemPh = itemIds.map(() => '?').join(',');
+    const validMenuRows = db.prepare(`SELECT id FROM menu_items WHERE id IN (${itemPh}) AND is_hidden = 0`).all(...itemIds);
+    const validIdSet = new Set(validMenuRows.map(r => r.id));
+    const missingItemIds = itemIds.filter(id => !validIdSet.has(id));
+    if (missingItemIds.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MENU_ITEMS_STALE',
+        missingItemIds,
+        message: 'Some items in your cart were updated or removed from the menu. Outdated items have been flagged—please refresh your cart.'
+      });
+    }
+
     const blockedNonVeg = findBlockedNonVegItems(items);
     if (blockedNonVeg.length > 0) {
       return res.status(400).json({
@@ -211,7 +232,7 @@ const createOrder = (req, res) => {
     const maxRow = db.prepare('SELECT MAX(order_number) as max_num FROM orders WHERE is_hidden = 0').get();
     const orderNumber = (maxRow && maxRow.max_num) ? maxRow.max_num + 1 : 1;
 
-    let effectiveTableId = tableId ? parseInt(tableId) : null;
+    let effectiveTableId = tableId !== undefined && tableId !== null ? tableId : null;
     let effectiveTableNumber = 'Table';
     let mergedGroupIds = [];
 
@@ -223,13 +244,20 @@ const createOrder = (req, res) => {
       effectiveTableNumber = 'Free Home Delivery';
     } else {
       if (!effectiveTableId) {
-        return res.status(400).json({ success: false, message: 'Table ID is required for Dine-in orders.' });
+        return res.status(400).json({ success: false, code: 'TABLE_NOT_FOUND', message: 'Table ID is required for Dine-in orders.' });
       }
-      // Route order to primary table if the requested table is merged
+      // Route order to primary table if the requested table is merged (also resolves active slugs & checks non-deleted)
       const { primaryId, primaryTable, groupIds } = resolveMergedGroup(effectiveTableId);
+      if (!primaryId || !primaryTable || Number(primaryTable.is_deleted) === 1) {
+        return res.status(400).json({
+          success: false,
+          code: 'TABLE_NOT_FOUND',
+          message: 'This dining table was removed or updated. Please re-scan the current table QR code.'
+        });
+      }
       effectiveTableId = primaryId;
       mergedGroupIds = groupIds.length > 0 ? groupIds : [effectiveTableId];
-      effectiveTableNumber = primaryTable ? primaryTable.table_number : `Table ${effectiveTableId}`;
+      effectiveTableNumber = primaryTable.table_number || `Table ${effectiveTableId}`;
     }
 
     // Generate unique session ID for takeaway/delivery or new sessions

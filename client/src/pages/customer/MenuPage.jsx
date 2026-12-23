@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useSessionStore, useCartStore } from '../../store';
 import api from '../../api';
-import { ShoppingCart, Receipt, X, CheckCircle, CreditCard, FileText, BellRing, Flag, Leaf, UtensilsCrossed, ChefHat } from 'lucide-react';
+import { ShoppingCart, Receipt, X, CheckCircle, CreditCard, FileText, BellRing, Flag, Leaf, UtensilsCrossed, ChefHat, List, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { io } from 'socket.io-client';
 import { bindSocketBfcache } from '../../hooks/useSocket';
@@ -19,13 +19,16 @@ import DishCustomizationModal from '../../components/customer/DishCustomizationM
 const MenuPage = () => {
   const { tableId } = useParams();
   const navigate = useNavigate();
-  const { tableNumber, setTable } = useSessionStore();
+  const { tableNumber, setTable, clearTable } = useSessionStore();
   const [pageResolvedTableId, setPageResolvedTableId] = useState(null);
-  const { items: cartItems, addItem, removeNonVegItems } = useCartStore();
+  const { items: cartItems, addItem, removeNonVegItems, removeMissingItems } = useCartStore();
 
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All');
+  const [flagFilter, setFlagFilter] = useState('all'); // 'all' | 'chef' | 'spicy'
+  const [showCategoryDrawer, setShowCategoryDrawer] = useState(false);
+  const [categorySearch, setCategorySearch] = useState('');
   const [isVegOnly, setIsVegOnly] = useState(false);
   const [pureVeg, setPureVeg] = useState(false);
   const [dietaryMode, setDietaryMode] = useState('all');
@@ -129,6 +132,11 @@ const MenuPage = () => {
       }
 
       const rawMenu = menuRes.data?.data || [];
+      const validIds = rawMenu.map(m => m.id);
+      const currentCartBeforePrune = useCartStore.getState().items || [];
+      if (rawMenu.length > 0 && currentCartBeforePrune.some(i => !validIds.includes(i.menuItemId))) {
+        removeMissingItems(validIds);
+      }
       setMenu(nextPureVeg ? rawMenu.filter(m => m.is_veg !== 0) : rawMenu);
 
       const nextCats = ['All', ...(catRes.data?.data || [])];
@@ -157,18 +165,25 @@ const MenuPage = () => {
     } catch (err) {
       console.error('Error loading menu catalog:', err);
     }
-  }, [removeNonVegItems]);
+  }, [removeNonVegItems, removeMissingItems]);
 
   useEffect(() => {
     const init = async () => {
       setPageResolvedTableId(null);
       try {
-        let fetchedTargetId = tableId;
+        let fetchedTargetId = null;
         try {
           const allTablesRes = await api.get('/tables');
           const allTables = (allTablesRes.data?.data || []).filter(t => t.id !== 9991 && t.id !== 9992);
+          const normParam = tableId ? String(tableId).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
           const matched = tableId
-            ? allTables.find(t => String(t.id) === String(tableId) || String(t.slug || '').toLowerCase() === String(tableId).toLowerCase())
+            ? (
+              allTables.find(t => String(t.id) === String(tableId) || String(t.slug || '').toLowerCase() === String(tableId).toLowerCase()) ||
+              allTables.find(t =>
+                String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normParam ||
+                String(t.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normParam
+              )
+            )
             : null;
 
           if (matched) {
@@ -188,27 +203,21 @@ const MenuPage = () => {
             fetchedTargetId = effectiveId;
             setPageResolvedTableId(effectiveId);
             setTable(effectiveId, primaryT ? `${firstT.table_number} (Merged → ${primaryT.table_number})` : firstT.table_number);
-          } else if (tableId) {
-            setPageResolvedTableId(tableId);
-            setTable(tableId, `Table ${tableId}`);
           } else {
-            setPageResolvedTableId(1);
-            setTable(1, 'Menu Preview');
+            clearTable();
           }
         } catch {
-          const fallbackId = tableId || 1;
-          setPageResolvedTableId(fallbackId);
-          setTable(fallbackId, tableId ? `Table ${tableId}` : 'Menu Preview');
+          // Leave table null rather than writing an unverified numeric fallback that breaks FK
         }
 
-        refreshLiveOrderSummary(fetchedTargetId);
+        if (fetchedTargetId) refreshLiveOrderSummary(fetchedTargetId);
         await fetchMenuCatalog();
       } catch (err) {
         console.error('Error initializing menu:', err);
       }
     };
     init();
-  }, [tableId, fetchMenuCatalog]);
+  }, [tableId, fetchMenuCatalog, setTable, clearTable]);
 
   const socketRef = useRef(null);
 
@@ -404,17 +413,42 @@ const MenuPage = () => {
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
-  const filteredMenu = menu.filter(item => {
+  const searchTerm = search.trim().toLowerCase();
+  const baseDietaryMenu = menu.filter(item => {
     if (pureVeg && item.is_veg === 0) return false;
-    if (activeCategory !== 'All' && item.category !== activeCategory) return false;
     if (!pureVeg && isVegOnly && item.is_veg === 0) return false;
-    if (search && !item.name.toLowerCase().includes(search.toLowerCase())) return false;
+    if (flagFilter === 'chef' && !item.is_chef_special) return false;
+    if (flagFilter === 'spicy' && !item.is_spicy) return false;
+    return true;
+  });
+
+  const categoryCounts = {};
+  for (const m of baseDietaryMenu) {
+    categoryCounts[m.category] = (categoryCounts[m.category] || 0) + 1;
+  }
+
+  const filteredMenu = baseDietaryMenu.filter(item => {
+    // When searching, search across all categories so customer finds any of 300+ dishes immediately
+    if (!searchTerm && activeCategory !== 'All' && item.category !== activeCategory) return false;
+    if (searchTerm) {
+      const inName = (item.name || '').toLowerCase().includes(searchTerm);
+      const inCat = (item.category || '').toLowerCase().includes(searchTerm);
+      const inDesc = (item.description || '').toLowerCase().includes(searchTerm);
+      if (!inName && !inCat && !inDesc) return false;
+    }
     return true;
   }).sort((a, b) => {
     // Sort logic: available items first, out-of-stock items last
     if (a.is_available === b.is_available) return 0;
     return a.is_available ? -1 : 1;
   });
+
+  const jumpToCategory = (cat) => {
+    setActiveCategory(cat);
+    setShowCategoryDrawer(false);
+    setCategorySearch('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const theme = getMenuTheme(menuThemeKey, customThemes, presetOverrides);
   const s = theme.styles || {};
@@ -503,49 +537,122 @@ const MenuPage = () => {
         </div>
       )}
 
-      {/* Search & Filters */}
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="px-4 sm:px-5 py-5 space-y-4 relative z-10 max-w-7xl mx-auto">
-        <div className="relative group">
-          <input
-            type="text"
-            placeholder="Search your cravings..."
-            className={`w-full pl-11 pr-4 py-3 border rounded-2xl transition-all outline-none font-medium text-sm sm:text-base ${theme.inputBg}`}
-            style={s.inputStyle}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <svg className="absolute left-3.5 top-3.5 w-5 h-5 opacity-50 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex space-x-2 overflow-x-auto pb-2 scrollbar-hide pt-1 w-full">
-            {categories.map((cat, idx) => (
-              <motion.button
-                initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.05 + (idx * 0.03) }}
-                whileTap={{ scale: 0.95 }}
-                key={cat}
-                onClick={() => setActiveCategory(cat)}
-                className={`whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 border cursor-pointer
-                  ${activeCategory === cat ? theme.pillActive : theme.pillIdle}`}
-                style={activeCategory === cat ? s.pillActiveStyle : s.pillIdleStyle}
-              >
-                {cat}
-              </motion.button>
-            ))}
-          </div>
-          {!pureVeg && (
-            <motion.label initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }} className={`flex items-center space-x-2 shrink-0 px-2.5 py-2 rounded-xl border cursor-pointer transition-colors ${theme.toggleWrap}`} style={s.toggleStyle}>
+      {/* Sticky Search, Quick Filters & Category Jump Bar (optimized for 300+ dishes) */}
+      <div className={`sticky top-[62px] z-40 backdrop-blur-xl border-b border-current/10 transition-colors duration-300 ${theme.headerBg}`} style={s.headerStyle}>
+        <div className="px-4 sm:px-5 py-3 space-y-2.5 max-w-7xl mx-auto">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
               <input
-                type="checkbox"
-                checked={isVegOnly}
-                onChange={() => setIsVegOnly(!isVegOnly)}
-                className="accent-green-500 w-4 h-4 cursor-pointer"
+                type="text"
+                placeholder={`Search ${menu.length > 0 ? `${menu.length} dishes` : 'menu'} or category...`}
+                className={`w-full pl-10 pr-8 py-2.5 border rounded-xl transition-all outline-none font-medium text-sm ${theme.inputBg}`}
+                style={s.inputStyle}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
-              <span className="text-xs sm:text-sm font-semibold text-green-600 tracking-wide">VEG</span>
-            </motion.label>
-          )}
+              <Search size={16} className="absolute left-3 top-3 opacity-50 pointer-events-none" />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2.5 top-2.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  title="Clear search"
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCategoryDrawer(true)}
+              className={`shrink-0 px-3 py-2.5 rounded-xl border text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all ${theme.pillActive}`}
+              style={s.pillActiveStyle}
+              title="Jump directly to any category"
+            >
+              <List size={15} />
+              <span className="hidden sm:inline">Categories</span>
+              <span>({Math.max(0, categories.length - 1)})</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex space-x-2 overflow-x-auto pb-1 scrollbar-hide flex-1 items-center">
+              <button
+                type="button"
+                onClick={() => setFlagFilter(prev => prev === 'chef' ? 'all' : 'chef')}
+                className={`whitespace-nowrap px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
+                  flagFilter === 'chef' ? theme.pillActive : theme.pillIdle
+                }`}
+                style={flagFilter === 'chef' ? s.pillActiveStyle : s.pillIdleStyle}
+              >
+                <ChefHat size={13} /> Chef&apos;s Special
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlagFilter(prev => prev === 'spicy' ? 'all' : 'spicy')}
+                className={`whitespace-nowrap px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
+                  flagFilter === 'spicy' ? theme.pillActive : theme.pillIdle
+                }`}
+                style={flagFilter === 'spicy' ? s.pillActiveStyle : s.pillIdleStyle}
+              >
+                🌶️ Spicy
+              </button>
+              <span className="opacity-20 select-none">|</span>
+              {categories.map((cat) => {
+                const count = cat === 'All' ? baseDietaryMenu.length : (categoryCounts[cat] || 0);
+                if (cat !== 'All' && count === 0) return null;
+                return (
+                  <button
+                    type="button"
+                    key={cat}
+                    onClick={() => jumpToCategory(cat)}
+                    className={`whitespace-nowrap px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 border cursor-pointer shrink-0 flex items-center gap-1.5
+                      ${activeCategory === cat && !searchTerm ? theme.pillActive : theme.pillIdle}`}
+                    style={activeCategory === cat && !searchTerm ? s.pillActiveStyle : s.pillIdleStyle}
+                  >
+                    <span>{cat}</span>
+                    <span className="opacity-65 text-[10px] font-bold">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+            {!pureVeg && (
+              <label className={`flex items-center space-x-1.5 shrink-0 px-2.5 py-1.5 rounded-xl border cursor-pointer transition-colors ${theme.toggleWrap}`} style={s.toggleStyle}>
+                <input
+                  type="checkbox"
+                  checked={isVegOnly}
+                  onChange={() => setIsVegOnly(!isVegOnly)}
+                  className="accent-green-500 w-3.5 h-3.5 cursor-pointer"
+                />
+                <span className="text-xs font-semibold text-green-600 tracking-wide">VEG</span>
+              </label>
+            )}
+          </div>
         </div>
-      </motion.div>
+      </div>
+
+      {/* Active Filter Status Chip */}
+      {(activeCategory !== 'All' || flagFilter !== 'all' || searchTerm) && (
+        <div className="px-4 sm:px-5 pt-3 max-w-7xl mx-auto flex items-center justify-between gap-2 flex-wrap text-xs">
+          <span className={`font-semibold ${theme.cardMuted}`} style={s.cardMutedStyle}>
+            {searchTerm
+              ? `Searching all ${menu.length} dishes for "${search.trim()}" (${filteredMenu.length} match${filteredMenu.length === 1 ? '' : 'es'})`
+              : `Showing ${filteredMenu.length} dish${filteredMenu.length === 1 ? '' : 'es'}${activeCategory !== 'All' ? ` in ${activeCategory}` : ''}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCategory('All');
+              setFlagFilter('all');
+              setSearch('');
+            }}
+            className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${theme.secondaryCta}`}
+            style={s.secondaryCtaStyle}
+          >
+            Show Full Menu
+          </button>
+        </div>
+      )}
 
       {/* AI Recommendations */}
       {recommendations.length > 0 && !search && activeCategory === 'All' && (
@@ -1293,6 +1400,102 @@ const MenuPage = () => {
                     </div>
                   </div>
                 )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Category Menu Quick-Jump Button (always accessible on long 300+ dish menus) */}
+      {categories.length > 2 && (
+        <motion.button
+          type="button"
+          onClick={() => setShowCategoryDrawer(true)}
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.95 }}
+          className={`fixed bottom-24 right-4 sm:right-6 z-[85] px-4 py-3 font-black text-xs uppercase tracking-wider rounded-full shadow-2xl flex items-center gap-2 cursor-pointer border ${theme.modalBg}`}
+          style={s.modalStyle}
+          title="Jump directly to any category"
+        >
+          <List size={16} />
+          <span>Menu ({categories.length - 1})</span>
+        </motion.button>
+      )}
+
+      {/* Quick Category Jump Drawer Modal */}
+      <AnimatePresence>
+        {showCategoryDrawer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/75 z-[125] flex items-end sm:items-center justify-center backdrop-blur-sm p-0 sm:p-4"
+            onClick={() => setShowCategoryDrawer(false)}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 26, stiffness: 280 }}
+              onClick={e => e.stopPropagation()}
+              className={`w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl border shadow-2xl max-h-[82vh] flex flex-col overflow-hidden ${theme.modalBg}`}
+              style={s.modalStyle}
+            >
+              <div className="px-5 py-4 border-b border-current/10 flex items-center justify-between gap-3 shrink-0">
+                <div>
+                  <h3 className="text-lg font-serif font-black">Jump to Category</h3>
+                  <p className={`text-[11px] ${theme.cardMuted}`} style={s.cardMutedStyle}>
+                    {baseDietaryMenu.length} dishes across {Math.max(0, categories.length - 1)} categories
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCategoryDrawer(false)}
+                  className={`p-2 rounded-full border cursor-pointer ${theme.secondaryCta}`}
+                  style={s.secondaryCtaStyle}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              {categories.length > 8 && (
+                <div className="px-5 pt-3 shrink-0">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Filter categories..."
+                      value={categorySearch}
+                      onChange={e => setCategorySearch(e.target.value)}
+                      className={`w-full pl-9 pr-3 py-2 border rounded-xl text-xs outline-none ${theme.inputBg}`}
+                      style={s.inputStyle}
+                    />
+                    <Search size={14} className="absolute left-3 top-2.5 opacity-50" />
+                  </div>
+                </div>
+              )}
+              <div className="p-4 overflow-y-auto space-y-1.5 flex-1">
+                {categories
+                  .filter(c => !categorySearch.trim() || c.toLowerCase().includes(categorySearch.trim().toLowerCase()))
+                  .map(cat => {
+                    const count = cat === 'All' ? baseDietaryMenu.length : (categoryCounts[cat] || 0);
+                    if (cat !== 'All' && count === 0) return null;
+                    const isSelected = activeCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => jumpToCategory(cat)}
+                        className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left transition-all cursor-pointer ${
+                          isSelected ? theme.modalSelected : theme.modalSurface
+                        }`}
+                        style={isSelected ? s.modalSelectedStyle : s.modalSurfaceStyle}
+                      >
+                        <span className="font-bold text-sm">{cat === 'All' ? 'All Categories (Full Menu)' : cat}</span>
+                        <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-black/15">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
               </div>
             </motion.div>
           </motion.div>

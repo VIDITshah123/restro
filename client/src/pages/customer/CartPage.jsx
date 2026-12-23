@@ -11,8 +11,8 @@ import DishCustomizationModal from '../../components/customer/DishCustomizationM
 
 const CartPage = () => {
   const navigate = useNavigate();
-  const { items, addItem, updateQuantity, removeItem, removeNonVegItems, getTotal, clearCart } = useCartStore();
-  const { tableId } = useSessionStore();
+  const { items, addItem, updateQuantity, removeItem, removeNonVegItems, removeMissingItems, getTotal, clearCart } = useCartStore();
+  const { tableId, tableNumber, setTable, clearTable } = useSessionStore();
   const { setOrder } = useOrderStore();
   const [upsells, setUpsells] = useState([]);
   const [pureVeg, setPureVeg] = useState(false);
@@ -23,11 +23,16 @@ const CartPage = () => {
   const [customizingUpsell, setCustomizingUpsell] = useState(null);
   const [qrMenuEnabled, setQrMenuEnabled] = useState(true);
   const [removedNonVegNotice, setRemovedNonVegNotice] = useState(false);
+  const [removedStaleNotice, setRemovedStaleNotice] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const syncPureVegAndUpsells = useCallback(async (overridePureVeg = null) => {
     try {
-      const cfgRes = await api.get('/settings/billing-config').catch(() => null);
+      const [cfgRes, menuRes, tablesRes] = await Promise.all([
+        api.get('/settings/billing-config').catch(() => null),
+        api.get('/menu').catch(() => null),
+        api.get('/tables').catch(() => null)
+      ]);
       const cfg = cfgRes?.data?.data || {};
       if (cfg.menuTheme) setMenuThemeKey(cfg.menuTheme);
       if (Array.isArray(cfg.customThemes)) setCustomThemes(cfg.customThemes);
@@ -35,11 +40,40 @@ const CartPage = () => {
       if (cfg.storeClosed !== undefined) setStoreClosed(Boolean(cfg.storeClosed));
       const nextPureVeg = overridePureVeg !== null
         ? Boolean(overridePureVeg)
-        : Boolean(cfg.pureVeg);
+        : Boolean(cfg.pureVeg || menuRes?.data?.pureVeg);
       if (cfg.features?.qrMenu !== undefined) {
         setQrMenuEnabled(cfg.features.qrMenu !== false);
       }
       setPureVeg(nextPureVeg);
+
+      // Validate and auto-heal stored dining table if it was deleted & recreated
+      const activeTables = (tablesRes?.data?.data || []).filter(t => t.id !== 9991 && t.id !== 9992);
+      if (activeTables.length > 0 && tableId) {
+        const directMatch = activeTables.find(t => String(t.id) === String(tableId));
+        if (!directMatch) {
+          const normCur = String(tableNumber || tableId || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const healed = activeTables.find(t =>
+            String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normCur ||
+            String(t.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normCur
+          ) || activeTables[0];
+          const primaryId = healed.merged_with_id || healed.id;
+          const primaryT = healed.merged_with_id ? activeTables.find(x => x.id === healed.merged_with_id) : healed;
+          setTable(primaryId, primaryT ? primaryT.table_number : healed.table_number);
+        }
+      } else if (tablesRes && activeTables.length === 0) {
+        clearTable();
+      }
+
+      // Prune outdated/deleted menu items from stale persisted cart
+      const liveMenu = menuRes?.data?.data || [];
+      if (liveMenu.length > 0) {
+        const liveIds = new Set(liveMenu.map(m => Number(m.id)));
+        const curCart = useCartStore.getState().items || [];
+        if (curCart.some(i => !liveIds.has(Number(i.menuItemId)))) {
+          removeMissingItems([...liveIds]);
+          setRemovedStaleNotice(true);
+        }
+      }
 
       if (nextPureVeg) {
         const curItems = useCartStore.getState().items || [];
@@ -56,21 +90,16 @@ const CartPage = () => {
       }
 
       const itemIds = curValidItems.map(i => i.menuItemId).join(',');
-      const [res, menuRes] = await Promise.all([
-        api.get(`/ai/frequently-with?items=${itemIds}`),
-        api.get('/menu')
-      ]);
+      const res = await api.get(`/ai/frequently-with?items=${itemIds}`);
       const suggestions = res.data?.suggestions || [];
-      const effectivePure = nextPureVeg || Boolean(menuRes.data?.pureVeg);
-      if (effectivePure !== nextPureVeg) setPureVeg(effectivePure);
-      const suggested = (menuRes.data?.data || []).filter(
-        m => suggestions.includes(m.id) && (!effectivePure || m.is_veg !== 0)
+      const suggested = liveMenu.filter(
+        m => suggestions.includes(m.id) && (!nextPureVeg || m.is_veg !== 0)
       );
       setUpsells(suggested);
     } catch (err) {
       console.error('Error fetching upsells:', err);
     }
-  }, [removeNonVegItems]);
+  }, [removeNonVegItems, removeMissingItems, tableId, tableNumber, setTable, clearTable]);
 
   useEffect(() => {
     syncPureVegAndUpsells();
@@ -123,11 +152,23 @@ const CartPage = () => {
       setOrder(res.data.data.orderId, 'placed');
       navigate(`/order-status/${res.data.data.orderId}`);
     } catch (err) {
+      const code = err.response?.data?.code;
       const msg = err.response?.data?.message || 'Error placing order';
-      if (err.response?.data?.code === 'PURE_VEG_BLOCKED') {
+      if (code === 'PURE_VEG_BLOCKED') {
         removeNonVegItems();
         setPureVeg(true);
         setRemovedNonVegNotice(true);
+      } else if (code === 'MENU_ITEMS_STALE') {
+        const missing = new Set((err.response?.data?.missingItemIds || []).map(Number));
+        if (missing.size > 0) {
+          const validIds = items.map(i => Number(i.menuItemId)).filter(id => !missing.has(id));
+          removeMissingItems(validIds);
+          setRemovedStaleNotice(true);
+        } else {
+          await syncPureVegAndUpsells();
+        }
+      } else if (code === 'TABLE_NOT_FOUND') {
+        await syncPureVegAndUpsells();
       }
       alert(msg);
     } finally {
@@ -191,6 +232,12 @@ const CartPage = () => {
           <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs flex items-center justify-between gap-3">
             <span>Pure Veg mode is active — non-veg items were removed from your cart.</span>
             <button type="button" onClick={() => setRemovedNonVegNotice(false)} className="font-bold shrink-0">Dismiss</button>
+          </div>
+        )}
+        {removedStaleNotice && (
+          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex items-center justify-between gap-3">
+            <span>Menu was updated — unavailable item(s) from your previous cart were automatically removed.</span>
+            <button type="button" onClick={() => setRemovedStaleNotice(false)} className="font-bold shrink-0">Dismiss</button>
           </div>
         )}
         <AnimatePresence>

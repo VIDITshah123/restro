@@ -640,7 +640,7 @@ const MenuManagementPage = () => {
   const buildWorkbookGuideSheet = () => {
     return XLSX.utils.aoa_to_sheet([
       ['Column Heading', 'Required', 'Allowed Values / Format & Notes'],
-      ['Item Name', 'Yes', 'Dish name. Re-importing an existing dish updates its details, prices, flags & variants.'],
+      ['Item Name', 'Yes', 'Dish name. Same name under different categories creates separate dishes; same name + category updates it.'],
       ['Category', 'Yes', 'Menu category, e.g. Pizza, Starters, Breads, Main Course, Beverages'],
       ['Selling Price', 'Yes', 'Store selling price in Rs (e.g. 199). Enter 0 if priced via Variant Sizes.'],
       ['Cost Price', 'No', 'Dish cost price in Rs (e.g. 85) for profit reports. Leave 0/blank if priced by Variant Sizes.'],
